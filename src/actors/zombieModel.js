@@ -221,7 +221,7 @@ function buildBody(type, seed) {
   const tone = isLive ? 'living' : isRun ? 'fresh' : isBloat ? 'bloat' : ['grey', 'yellow', 'blue'][Math.floor(r() * 3)];
   const shirt = isLive ? new THREE.Color(CARDIGANS[Math.floor(r() * CARDIGANS.length)]) : new THREE.Color(SHIRTS[Math.floor(r() * SHIRTS.length)]).multiplyScalar(0.75 + r() * 0.3);
   const pants = isLive ? new THREE.Color('#34353b') : new THREE.Color(PANTS[Math.floor(r() * PANTS.length)]);
-  const hair = isLive ? ['#8f8981', '#5b4330', '#b8b1a6'][Math.floor(r() * 3)] : HAIR[Math.floor(r() * HAIR.length)];
+  const hair = isLive ? ['#3b2e25', '#4a3b2f', '#2e2a27'][Math.floor(r() * 3)] : HAIR[Math.floor(r() * HAIR.length)];
   const longSleeve = isLive || r() < 0.5 || isRiot;
   const ps = new PartSet(Math.floor(r() * 1e5));
   const R = restPose(k);
@@ -409,7 +409,7 @@ function buildBody(type, seed) {
     if (isLive) {
       // a tidy head of hair: a cap shaped to the skull, hairline high on the brow, down to the nape
       const cap = new THREE.SphereGeometry(1, 44, 22, 0, Math.PI * 2, 0, Math.PI * 0.56).rotateX(-0.65).scale(0.099, 0.125, 0.111);
-      ps.add('misc', cap, 'head', { at: [HC.x, HC.y + 0.002, HC.z - 0.003], color: dark(hair), amp: 0.0025, freq: 70 });
+      ps.add('misc', cap, 'head', { at: [HC.x, HC.y + 0.002, HC.z - 0.003], color: dark(hair), amp: 0.0035, freq: 110, wrinkle: 0.004 });
     } else if (!bald) ps.add('misc', new THREE.SphereGeometry(0.099, 30, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), 'head', { at: [0, 1.672, -0.004], rot: [-0.3, 0, 0], color: dark(hair), amp: 0.004, tear: 0.22 });
     // matted clumps hanging off the scalp: longer at the back, a few lank strands over the brow
     const up = new THREE.Vector3(0, -1, 0), q = new THREE.Quaternion();

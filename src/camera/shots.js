@@ -22,7 +22,7 @@ export function introShots(api) {
   let window16 = null, windowMat = null;
   let bramble = null, hedge = null, hero = null;
   // No. 14: its front door, and a point on its porch in house-local metres (+z toward the street)
-  const tmp3 = new THREE.Vector3();
+  const tmp3 = new THREE.Vector3(), tmp4 = new THREE.Vector3();
   const house = world.houses[1].group.position, door = world.doors[1];
   const H = (x, y, z) => new THREE.Vector3(house.x + x, y, house.z + z);
   const sm = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
@@ -187,11 +187,12 @@ export function introShots(api) {
         });
         const face = resident.faceWorld(tmp2);
         const k = 1 - sm(0, 4.6, t) * 0.18;   // a slow push in
-        const cam = tmp.set(face.x - 0.24 * k, face.y + 0.04, face.z - 0.52 * k);   // the shoulder away from the lamp
+        // behind the shoulder away from the lamp: their head fills the left of frame, the lawn the right
+        const cam = tmp.set(face.x - 0.14 * k, face.y + 0.04, face.z - 0.7 * k);
         const far = stalker.headWorld(tmp3).setY(1.25);
-        api.aim(cam, far, 30);
+        api.aim(cam, tmp4.copy(far).setX(far.x + 1.2), 30);
         // rack focus: their head, then (as they see it) the thing on the lawn
-        const rack = sm(1.5, 2.7, t);
+        const rack = sm(1.2, 2.3, t);
         api.dof(true, THREE.MathUtils.lerp(cam.distanceTo(face), cam.distanceTo(far), rack), 0.0045, 0.018);
       },
     },
