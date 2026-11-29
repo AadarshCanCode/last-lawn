@@ -109,6 +109,63 @@ export function createAudio() {
       n.connect(lp).connect(g2).connect(out(o.vol ?? 0.7, o.at, 0.3));
       n.start(t, Math.random()); n.stop(t + 0.3);
     },
+    // a front door slammed hard: the body of the door, the crack of the latch, the frame rattling
+    slam(o) {
+      const t = now(), v = o.vol ?? 1;
+      const osc = ctx.createOscillator();
+      osc.frequency.setValueAtTime(95, t); osc.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+      const g = ctx.createGain(); env(g, t, 0.003, 1.0, 0.32);
+      osc.connect(g).connect(out(v, o.at, 0.55));
+      osc.start(t); osc.stop(t + 0.45);
+      const n = noise(true); const bp = filt('bandpass', 380, 0.9);
+      const g2 = ctx.createGain(); env(g2, t, 0.002, 1.0, 0.22);
+      n.connect(bp).connect(g2).connect(out(v, o.at, 0.55));
+      n.start(t, Math.random()); n.stop(t + 0.35);
+      const cr = noise(); const hp = filt('bandpass', 2600, 2);
+      const g3 = ctx.createGain(); env(g3, t + 0.004, 0.001, 0.55, 0.05);
+      cr.connect(hp).connect(g3).connect(out(v, o.at, 0.3));
+      cr.start(t, Math.random()); cr.stop(t + 0.1);
+      for (let i = 0; i < 4; i++) {
+        const tt = t + 0.07 + i * 0.045 + Math.random() * 0.02;
+        const r = noise(); const f = filt('bandpass', 1400 + Math.random() * 900, 5);
+        const gr = ctx.createGain(); env(gr, tt, 0.001, 0.22 / (i + 1), 0.04);
+        r.connect(f).connect(gr).connect(out(v, o.at, 0.35));
+        r.start(tt, Math.random()); r.stop(tt + 0.08);
+      }
+    },
+    // a deadbolt thrown, then the chain
+    bolt(o) {
+      const t = now(), v = o.vol ?? 0.6;
+      for (const [dt, f, k] of [[0, 2300, 1], [0.09, 1500, 0.8], [0.42, 3100, 0.45], [0.5, 2800, 0.35]]) {
+        const n = noise(); const bp = filt('bandpass', f, 6);
+        const g = ctx.createGain(); env(g, t + dt, 0.001, 0.5 * k, 0.035);
+        n.connect(bp).connect(g).connect(out(v, o.at, 0.25));
+        n.start(t + dt, Math.random()); n.stop(t + dt + 0.07);
+      }
+    },
+    // a heartbeat: lub-dub, felt more than heard
+    heart(o) {
+      const t = now(), v = o.vol ?? 0.6;
+      for (const [dt, k] of [[0, 1], [0.16, 0.7]]) {
+        const osc = ctx.createOscillator();
+        osc.frequency.setValueAtTime(62, t + dt); osc.frequency.exponentialRampToValueAtTime(34, t + dt + 0.12);
+        const g = ctx.createGain(); env(g, t + dt, 0.008, k * v, 0.16);
+        osc.connect(g).connect(music);
+        osc.start(t + dt); osc.stop(t + dt + 0.25);
+      }
+    },
+    // a sharp intake of breath
+    gasp(o) {
+      const t = now();
+      const n = noise(); const bp = filt('bandpass', 1300, 1.6);
+      bp.frequency.setValueAtTime(900, t); bp.frequency.exponentialRampToValueAtTime(2100, t + 0.28);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.5 * (o.vol ?? 0.6), t + 0.09);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+      n.connect(bp).connect(g).connect(out(1, o.at, 0.15));
+      n.start(t, Math.random()); n.stop(t + 0.4);
+    },
     boom(o) {
       const t = now();
       const n = noise(true); const lp = filt('lowpass', 700);

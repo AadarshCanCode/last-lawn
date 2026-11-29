@@ -121,7 +121,7 @@ export function createCinematics(ctx) {
   }
   function letterbox(on) {
     const a = cam.aspect;
-    R.setCinematic({ letterbox: on ? Math.max(0.12, 1 - a / 2.39) : 0 });
+    R.setCinematic({ letterbox: on ? Math.min(0.28, Math.max(0.12, 1 - a / 2.39)) : 0 });
   }
   function dof(on, focusDist = 10, aperture = 0.0022, maxblur = 0.01) {
     R.setCinematic({ dof: on, focus: focusDist, aperture, maxblur });

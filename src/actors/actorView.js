@@ -212,8 +212,20 @@ export function createActorView(scene, world, { particles, audio, cameras }) {
       v.model.hurt(v.sim.hp / v.sim.maxHp);
       if (Math.random() < 0.5) particles.burst('leaves', v.slot.position);
     }
+    // the face watches the nearest of the dead, and gets more alarmed the closer it comes
+    let best = null, bd = Infinity;
+    for (const z of zombies.values()) {
+      const d = (z.pos.x - v.x) ** 2 + (z.pos.z - v.z) ** 2;
+      if (d < bd) { bd = d; best = z; }
+    }
+    const dist = Math.sqrt(bd);
+    if (best && dist < 7 * TILE) {
+      lookAt.set(best.pos.x, best.pos.y + (best.type === 'crawler' ? 0.45 : 1.5), best.pos.z);
+      v.model.sense(lookAt, Math.max(0, Math.min(1, 1 - (dist - TILE) / (4 * TILE))));
+    } else v.model.sense(null, 0);
     v.model.update(dt);
   }
+  const lookAt = new THREE.Vector3();
 
   const lv = new THREE.Vector3();
   function localTargets(v, ids) {

@@ -1,7 +1,7 @@
 // The intro (design §7) and the short per-level flyovers, as shot lists.
 // Each shot: { dur, enter(api), update(api, t, dt), cleanup(api) }.
 import * as THREE from 'three';
-import { createZombie } from '../actors/zombieModel.js';
+import { createZombie, createResident } from '../actors/zombieModel.js';
 import { createPlant } from '../actors/plantModels.js';
 import { LEVELS } from '../game/config.js';
 import { LAWN_Y } from '../world/street.js';
@@ -21,6 +21,23 @@ export function introShots(api) {
   };
   let window16 = null, windowMat = null;
   let bramble = null, hedge = null, hero = null;
+  // No. 14: its front door, and a point on its porch in house-local metres (+z toward the street)
+  const tmp3 = new THREE.Vector3();
+  const house = world.houses[1].group.position, door = world.doors[1];
+  const H = (x, y, z) => new THREE.Vector3(house.x + x, y, house.z + z);
+  const sm = (a, b, x) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
+  let resident = null, stalker = null;
+  // the walker crossing No. 14's lawn toward the porch, reaching once it is close
+  const stalk = (dt, reaching = false) => {
+    stalker.root.position.z -= dt * 0.38;
+    stalker.update(dt, { moving: true, speed: 0.38, attacking: reaching });
+    footsteps(dt, stalker.root.position, 0.9, 0.2);
+  };
+  // the head turn (resident-local yaw) that puts that walker in front of their eyes
+  const lookYaw = () => {
+    const s = stalker.root.position, p = resident.root.position;
+    return Math.atan2(s.x - p.x, s.z - p.z);
+  };
 
   return [
     // 1. Aerial: a slow drone drift over the dusk interstate, wrecks and smoke
@@ -122,10 +139,132 @@ export function introShots(api) {
         if (window16 && windowMat) { window16.userData.dark?.dispose(); window16.material = windowMat; }
       },
     },
+    // 5b. No. 14. Someone steps out to see what the noise is. Five beats: the dead's view of them,
+    // the face as they understand, what they see, the retreat, and the house shutting itself up.
+    // (a) over a walker's shoulder, up the lawn to the lit doorway: they don't know yet
+    {
+      dur: 4.4,
+      enter() {
+        state.lead = marks.streetX(9);
+        state.speed = 0.75;
+        resident = createResident(0.62);
+        resident.root.position.copy(H(0.15, 0.5, 0.8));
+        resident.root.rotation.y = 0;
+        stalker = createZombie('walker', 0.4, { variant: 4 });
+        stalker.root.position.set(house.x - 0.8, LAWN_Y, -2.6);
+        stalker.root.rotation.y = Math.PI;
+        R.scene.add(resident.root, stalker.root);
+        api.extras.push(resident.root, stalker.root);
+        door.rotation.set(0, 1.5, 0);
+        api.dof(true, 9, 0.0026, 0.012);
+      },
+      update(api, t, dt) {
+        stalk(dt);
+        // peering up the street at the noise, then back toward the lawn
+        resident.update(dt, { yaw: 0.5 - sm(2.6, 4.2, t) * 0.25, pitch: 0.02 });
+        const s = stalker.root.position;
+        const cam = tmp.set(s.x + 0.42, 1.62, s.z + 0.78 - t * 0.04);
+        const at = tmp2.copy(resident.root.position).setY(1.95);
+        api.aim(cam, at, 28);
+        api.dof(true, cam.distanceTo(at), 0.0026, 0.012);
+        if (t > 2.3 && t - dt <= 2.3) audio.play('groan', { at: s, vol: 0.45, wet: 0.3, pitch: 0.85 });
+      },
+    },
+    // (b) just behind their shoulder: they turn from us to the lawn, and the focus finds what they see
+    {
+      dur: 4.6,
+      enter() {
+        api.dof(true, 1.1, 0.004, 0.016);
+        for (const at of [1.05, 1.8, 2.42, 2.95, 3.4, 3.8, 4.15, 4.47]) api.later(at, () => audio.play('heart', { vol: 0.75 }));
+        api.later(1.25, () => audio.play('gasp', { vol: 0.55 }));
+      },
+      update(api, t, dt) {
+        stalk(dt);
+        const seen = t > 0.9;
+        resident.update(dt, {
+          yaw: seen ? lookYaw() : 0.25, pitch: seen ? -0.07 : 0.02, snap: seen,
+          fear: sm(1.1, 2.2, t), gasp: t > 1.2 && t < 1.9 ? 1 : t >= 1.9 ? 0.35 : 0, clutch: sm(1.8, 2.6, t),
+        });
+        const face = resident.faceWorld(tmp2);
+        const k = 1 - sm(0, 4.6, t) * 0.18;   // a slow push in
+        const cam = tmp.set(face.x + 0.2 * k, face.y + 0.05, face.z - 0.5 * k);
+        const far = stalker.headWorld(tmp3).setY(1.25);
+        api.aim(cam, far, 30);
+        // rack focus: their head, then (as they see it) the thing on the lawn
+        const rack = sm(1.5, 2.7, t);
+        api.dof(true, THREE.MathUtils.lerp(cam.distanceTo(face), cam.distanceTo(far), rack), 0.0045, 0.018);
+      },
+    },
+    // (c) what they see: it is coming up the lawn, and the street behind it is full
+    {
+      dur: 2.0,
+      enter() {
+        audio.play('groan', { at: stalker.root.position, vol: 0.85, wet: 0.25 });
+        api.dof(true, 7, 0.0022, 0.01);
+      },
+      update(api, t, dt) {
+        stalk(dt, t > 0.8);
+        resident.update(dt, { yaw: lookYaw(), pitch: -0.07, fear: 1, gasp: 0.4, clutch: 1 });
+        const face = resident.faceWorld(tmp2);
+        // their eyes, unsteady
+        const j = 0.012;
+        const cam = tmp.set(face.x + Math.sin(t * 9.1) * j, face.y + Math.sin(t * 7.3) * j, face.z + 0.12);
+        const at = stalker.headWorld(tmp3).setY(1.3);
+        api.aim(cam, at, 30);
+        api.dof(true, cam.distanceTo(at), 0.0022, 0.01);
+      },
+    },
+    // (d) from the foot of the steps: they back into the hall, never turning their back, and slam it
+    {
+      dur: 1.12,
+      enter() { api.dof(true, 3.6, 0.002, 0.009); },
+      update(api, t, dt) {
+        stalk(dt, true);
+        const k = sm(0, 0.95, t);
+        resident.root.position.copy(H(0.15 + k * 0.1, 0.5 + k * 0.015, 0.8 - k * 1.85));
+        resident.update(dt, { yaw: lookYaw() * 0.5, pitch: 0, fear: 1, clutch: 0.5, reach: t > 0.45 ? 1 : 0, walk: t < 0.95 ? -1.9 : 0 });
+        // the door swings on its hinge, gathering speed, and bangs into the frame
+        const d = Math.max(0, (t - 0.82) / 0.24);
+        door.rotation.set(0, 1.5 * (1 - Math.min(1, d * d)), 0);
+        const cam = tmp.copy(H(0.95, 0.75, 5.2));
+        api.aim(cam, tmp2.copy(H(0.05, 1.7, 0)), 30);
+      },
+    },
+    // (e) outside: the latch, the bolt, the porch light, then every window. The dead keep coming.
+    {
+      dur: 3.6,
+      enter() {
+        door.rotation.set(0, 0, 0);
+        resident.root.visible = false;
+        audio.play('slam', { at: H(0, 1.5, 0), vol: 1 });
+        audio.play('hit', { vol: 0.55 });
+        api.later(0.5, () => audio.play('bolt', { at: H(0, 1.2, 0), vol: 0.7 }));
+        api.later(1.15, () => {
+          const h = world.houses[1];
+          h.dark = true;
+          if (h.light) h.light.intensity = 0;
+          if (h.lantern) h.lantern.material.emissiveIntensity = 0;
+          audio.play('click', { freq: 420, vol: 0.3 });
+        });
+        api.later(2.0, () => { world.darken(1); audio.play('click', { freq: 360, vol: 0.2 }); });
+        api.dof(true, 10, 0.0018, 0.008);
+      },
+      update(api, t, dt) {
+        stalk(dt);
+        // a beat of shake on the slam, then dead still
+        const sh = Math.max(0, 1 - t / 0.18) * 0.03;
+        const cam = tmp.set(house.x + 0.9 + Math.sin(t * 90) * sh, 0.8 + Math.sin(t * 70) * sh, -2.4);
+        const at = tmp2.copy(H(-0.2, 1.7, 0));
+        api.aim(cam, at, 34);
+        api.dof(true, cam.distanceTo(at), 0.0018, 0.008);
+      },
+      cleanup() { door.rotation.set(0, 0, 0); },
+    },
     // 6. The lawns: low in the grass of No. 14; the plants stir
     {
       dur: 8,
       enter() {
+        if (stalker) stalker.root.visible = false;
         state.lead = marks.streetX(2);
         state.speed = 0.75;
         bramble = createPlant('bramble', 0.41);

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { leafCard, soil, bark, rng, fbm, toTexture } from '../engine/textures.js';
+import { attachFace } from './plantFace.js';
 
 // ---------- shared materials ----------
 let MAT = null;
@@ -25,8 +26,25 @@ function mats() {
     root: new THREE.MeshStandardMaterial({ ...barkT, color: '#6d5a48', roughness: 0.95 }),
     flower: new THREE.MeshStandardMaterial({ color: '#e9e3cf', roughness: 0.7, emissive: '#2a2618', emissiveIntensity: 0.3 }),
     pod: new THREE.MeshStandardMaterial({ color: '#5a5a2e', roughness: 0.6 }),
+    // plain-coloured skins for face parts on plants whose own material is vertex-coloured
+    gourdSkin: new THREE.MeshStandardMaterial({ color: '#5d6a2b', roughness: 0.48 }),
+    hogSkin: new THREE.MeshStandardMaterial({ color: '#56652f', roughness: 0.6 }),
   };
   return MAT;
+}
+
+// a gnarled lump for a face to sit in
+function knot(rx, ry, rz, seed, mat) {
+  const g = new THREE.SphereGeometry(1, 18, 12);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const n = fbm(x * 1.7 + 0.5, y * 1.7 + z + 0.5, 4, 2, seed);
+    const k = 0.86 + n * 0.28;
+    pos.setXYZ(i, x * rx * k, y * ry * k, z * rz * k);
+  }
+  g.computeVertexNormals();
+  return new THREE.Mesh(g, mat);
 }
 
 // dense clipped-boxwood foliage texture
@@ -149,6 +167,7 @@ function bramble(seed) {
       basis.makeBasis(new THREE.Vector3().crossVectors(len, nrm), len, nrm);
       q.setFromRotationMatrix(basis);
       const s = 0.2 + r() * 0.12;
+      if (Math.cos(az) > 0.82 && d > 0.26) continue;     // keep the face clear
       leaves.push(leafPlane.clone().applyMatrix4(new THREE.Matrix4().compose(pos, q, new THREE.Vector3(s, s, s))));
     }
     // a few short stubs of old cane inside the dome
@@ -209,12 +228,22 @@ function bramble(seed) {
     const berryMesh = new THREE.Mesh(mergeGeometries(berries), M.berry);
     pivot.add(caneMesh, thornMesh, leafMesh, berryMesh);
     root.add(pivot);
-    canes.push({ pivot, yaw, base: pivot.rotation.clone(), sp: spring(), sy: spring(), delay: 0, active: 0, aim: 0, phase: r() * 6 });
+    // how far forward this cane's tip lands in a plain lash (pitched forward 1.15 rad)
+    const natural = h * Math.sin(1.15) + out * 0.85 * Math.cos(1.15);
+    canes.push({ pivot, yaw, base: pivot.rotation.clone(), sp: spring(), sy: spring(), delay: 0, active: 0, aim: 0, phase: r() * 6, natural, reach: 1 });
   }
+  // a burl of old cane at the front of the mound: the brawler's face
+  const burl = knot(0.19, 0.16, 0.13, seed + 5, M.cane);
+  burl.position.set(0, 0.3, 0.42);
+  root.add(burl);
   shadowed(root);
+  const face = attachFace('bramble', root, {
+    at: [0, 0.31, 0.54], tilt: -0.2, eyeR: 0.042, gap: 0.115, eyeY: 0.03, eyeZ: 0,
+    mouthY: -0.072, mouthZ: -0.01, mouthW: 0.065, teeth: 'thorns', brow: 'thorn', lidMat: M.cane, seed,
+  });
   let t = 0;
   return {
-    root,
+    root, face,
     update(dt) {
       t += dt;
       for (const c of canes) {
@@ -224,13 +253,21 @@ function bramble(seed) {
         const lash = c.sp.step(target, dt, 260, 16);
         const yaw = c.sy.step(c.active > 0 ? c.aim : c.yaw, dt, 90, 12);
         c.pivot.rotation.set(Math.sin(t * 1.3 + c.phase) * 0.05 + lash * 1.15, yaw, Math.sin(t * 0.9 + c.phase) * 0.04);
+        // a cane whipping at something far away (over a hedge) stretches out to reach it
+        const s = 1 + (c.reach - 1) * Math.max(0, Math.min(1, lash));
+        c.pivot.scale.set(1, s, s);
       }
     },
     attack(targetsLocal) {
-      // every cane lashes toward the nearest target, staggered
+      // every cane lashes toward the nearest target, staggered; the far ones reach out
       const tgt = targetsLocal[0] || new THREE.Vector3(0, 0, 1);
       const aim = Math.atan2(tgt.x, tgt.z);
-      canes.forEach((c, i) => { c.delay = 0.02 + i * 0.03 + Math.random() * 0.04; c.aim = aim + (Math.random() - 0.5) * 0.8; });
+      const dist = Math.hypot(tgt.x, tgt.z);
+      canes.forEach((c, i) => {
+        c.delay = 0.02 + i * 0.03 + Math.random() * 0.04;
+        c.aim = aim + (Math.random() - 0.5) * (dist > 1.4 ? 0.35 : 0.8);
+        c.reach = Math.max(1, Math.min(2.6, dist / c.natural)) * (i % 3 === 0 ? 1 : 0.85 + Math.random() * 0.15);
+      });
     },
   };
 }
@@ -267,6 +304,7 @@ function hedge(seed) {
     const i3 = Math.floor(r() * pos.count);
     v.fromBufferAttribute(pos, i3);
     const s = 0.07 + r() * 0.05;
+    if (v.z > 0.3 && Math.abs(v.x) < 0.46 && v.y > 0.28 && v.y < 1.0) continue;   // keep the face clear
     cards.push(leafPlane.clone().applyMatrix4(new THREE.Matrix4().compose(v.clone().multiplyScalar(1.03), new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6, r() * 6, r() * 6)), new THREE.Vector3(s, s, s))));
   }
   const fuzz = new THREE.Mesh(mergeGeometries(cards), M.boxLeaf);
@@ -277,10 +315,15 @@ function hedge(seed) {
     root.add(st);
   }
   shadowed(root);
+  // the old guard's face sits in the clipped front, under one heavy brow; it rides the body's shake
+  const face = attachFace('hedge', body, {
+    at: [0, 0.66, 0.5], eyeR: 0.07, gap: 0.36, eyeY: 0, eyeZ: 0,
+    mouthY: -0.24, mouthZ: -0.005, mouthW: 0.11, teeth: null, brow: 'ledge', lidMat: M.hedge, seed,
+  });
   const shake = spring();
   let t = 0, hpK = 1;
   return {
-    root,
+    root, face,
     update(dt) {
       t += dt;
       const s = shake.step(0, dt, 160, 8);
@@ -343,10 +386,15 @@ function burrpod(seed) {
   arm.add(head);
   root.add(arm);
   shadowed(root);
+  // the gunner's face is on the gourd; the head swings round to follow what its eyes track
+  const face = attachFace('burrpod', head, {
+    at: [0, 0.1, 0.39], tilt: -0.15, eyeR: 0.045, gap: 0.13, eyeY: 0.03, eyeZ: 0,
+    mouthY: -0.075, mouthZ: -0.01, mouthW: 0.055, teeth: null, brow: 'ridge', lidMat: M.gourdSkin, seed,
+  });
   const rec = spring();
-  let t = 0, charge = 0;
+  let t = 0, charge = 0, aimYaw = 0;
   return {
-    root,
+    root, face,
     update(dt) {
       t += dt;
       if (charge > 0) charge -= dt;
@@ -354,6 +402,8 @@ function burrpod(seed) {
       const x = rec.step(target, dt, charge > 0 ? 70 : 220, charge > 0 ? 10 : 9);
       arm.rotation.x = x + Math.sin(t * 1.1) * 0.03;
       arm.rotation.z = Math.sin(t * 0.8) * 0.02;
+      aimYaw = Math.max(-0.5, Math.min(0.5, (aimYaw + face.gaze.yaw * dt * 1.6) * (1 - dt * 0.15)));
+      head.rotation.y = aimYaw;
     },
     attack() { charge = 0.35; },
     muzzle(out = new THREE.Vector3()) { return gourd.getWorldPosition(out); },
@@ -408,12 +458,24 @@ function strangle(seed) {
     root.add(m);
     tendrils.push({ m, life: 0 });
   }
+  // the lurker peers out of a knot on the stump, swaying like something waiting
+  const lump = new THREE.Group();
+  lump.position.set(0, 0.3, 0.05);
+  const k = knot(0.13, 0.14, 0.115, seed + 9, M.root);
+  lump.add(k);
+  root.add(lump);
   shadowed(root);
+  const face = attachFace('strangle', lump, {
+    at: [0, 0.01, 0.11], tilt: -0.25, eyeR: 0.032, gap: 0.09, eyeY: 0.02, eyeZ: 0,
+    mouthY: -0.055, mouthZ: -0.008, mouthW: 0.048, teeth: 'pegs', brow: 'ridge', lidMat: M.root, seed,
+  });
   let t = 0;
   return {
-    root,
+    root, face,
     update(dt) {
       t += dt;
+      lump.rotation.z = Math.sin(t * 0.8) * 0.07;
+      lump.rotation.y = face.gaze.yaw * 0.4;
       for (const td of tendrils) {
         if (td.life <= 0) { td.m.visible = false; continue; }
         td.life -= dt;
@@ -474,13 +536,21 @@ function hogweed(seed) {
   umbel.children[0].material.vertexColors = false;
   umbel.children[0].material.color.set('#55602e');
   umbel.add(new THREE.Mesh(mergeGeometries(flowers), M.flower));
+  // the elder's face: a swollen node under the flower head, which hangs over it like white hair
+  const bulb = knot(0.1, 0.12, 0.09, seed + 2, M.hogSkin);
+  bulb.position.set(0, -0.07, 0);
+  umbel.add(bulb);
   stem.add(umbel);
   root.add(stem);
   shadowed(root);
+  const face = attachFace('hogweed', umbel, {
+    at: [0, -0.07, 0.083], tilt: 0.25, eyeR: 0.03, gap: 0.075, eyeY: 0.025, eyeZ: 0,
+    mouthY: -0.05, mouthZ: -0.006, mouthW: 0.04, teeth: null, brow: 'bushy', lidMat: M.hogSkin, browMat: M.flower, browScale: 0.9, seed,
+  });
   const tilt = spring();
   let t = 0, spray = 0;
   return {
-    root,
+    root, face,
     update(dt) {
       t += dt;
       if (spray > 0) spray -= dt;
@@ -506,10 +576,16 @@ export function createPlant(type, seed = Math.random()) {
   p.root = holder;
   p.inner = inner;
   const baseUpdate = p.update;
+  const baseAttack = p.attack;
+  const face = p.face;
   const hurtSpring = spring();
   let sink = 0, dying = false, resolve = null;
+  p.attack = (...args) => { baseAttack(...args); face?.strike(); };
+  // what the face watches: a world position (or null) and how close the danger is (0..1)
+  p.sense = (worldPos, alert) => face?.sense(worldPos, alert);
   p.update = (dt) => {
     baseUpdate(dt);
+    face?.update(dt);
     const s = hurtSpring.step(0, dt, 200, 10);
     p.root.rotation.z = s * 0.04;
     if (dying) {
@@ -520,8 +596,8 @@ export function createPlant(type, seed = Math.random()) {
     }
   };
   const baseHurt = p.hurt;
-  p.hurt = (k = 1) => { hurtSpring.v += 2.5; if (baseHurt) baseHurt(k); };
-  p.die = () => { dying = true; return new Promise(res => { resolve = res; }); };
+  p.hurt = (k = 1) => { hurtSpring.v += 2.5; if (baseHurt) baseHurt(k); face?.hurt(k); };
+  p.die = () => { dying = true; face?.die(); return new Promise(res => { resolve = res; }); };
   return p;
 }
 

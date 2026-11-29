@@ -94,6 +94,14 @@ export function blinkClosure(S) {
 }
 
 // the face to draw this frame
+// Where the lids' edges sit on the eye's face (-1 bottom .. 1 top; the pupil is at 0). Openness
+// is eased so a heavy-lidded rest still clears the pupil while a blink shuts all the way.
+export function lidEdges(E, i) {
+  const lo = -0.12 - 0.74 * E.lower[i];
+  const shut = lo - 0.06;
+  return { up: shut + (0.85 - shut) * Math.sqrt(Math.max(0, E.open[i])), lo };
+}
+
 export function expression(P, S) {
   const a = S.alert, k = S.atk, p = S.pain, weary = 1 - S.hp, d = S.dead;
   const shut = blinkClosure(S);

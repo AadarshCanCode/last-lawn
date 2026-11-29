@@ -48,6 +48,16 @@ function materials() {
   MATS = { skins, cloth: clothM, misc };
   return MATS;
 }
+// warm, living skin for the intro's resident (no rot, sores or veins)
+let LIVE = null;
+function livingSkin() {
+  if (LIVE) return LIVE;
+  const tx = skinTex('living', '#d6a98e', { decay: 0 });
+  for (const tex of [tx.map, tx.normalMap, tx.roughnessMap]) tex.repeat.set(2, 2);
+  LIVE = new THREE.MeshStandardMaterial({ ...tx, color: '#ffffff', vertexColors: true, roughness: 0.74, envMapIntensity: 0.65 });
+  LIVE.normalScale = new THREE.Vector2(0.3, 0.3);
+  return LIVE;
+}
 
 // ---------- skeleton ----------
 const BONES = ['hips', 'spine', 'chest', 'neck', 'head', 'jaw',
@@ -173,6 +183,7 @@ const band = (lowBone, highBone, y0, y1) => (v) => [lowBone, highBone, sstep(y0,
 const SHIRTS = ['#3b4a5e', '#5e2c27', '#4a5538', '#6b665a', '#2f2f33', '#776c5a', '#4f3a4e', '#7d705b', '#3c5560', '#857e6e'];
 const PANTS = ['#2b3a50', '#353537', '#564c39', '#29292a', '#454a52', '#5f5846'];
 const HAIR = ['#1d1812', '#3b2a1c', '#5d554b', '#2a2520', '#76695a'];
+const CARDIGANS = ['#6e5a48', '#7b6f5f', '#5b6a73', '#8a5f4c'];
 
 // ---------- the zombie ----------
 // Building and painting a body costs 100–500 ms, far too much to do when one spawns. Bodies are
@@ -204,25 +215,26 @@ export async function prebuildZombies(onStep = () => {}, yieldFn = () => Promise
 function buildBody(type, seed) {
   const r = rng(Math.floor(seed * 1e6) + 17);
   const isRiot = type === 'riot', isBloat = type === 'bloater', isCrawl = type === 'crawler', isRun = type === 'runner';
+  const isLive = type === 'living';
   const k = isBloat ? 1.16 : 0.97 + r() * 0.06;
   const S = isBloat ? 1.02 : 0.93 + r() * 0.13;
-  const tone = isRun ? 'fresh' : isBloat ? 'bloat' : ['grey', 'yellow', 'blue'][Math.floor(r() * 3)];
-  const shirt = new THREE.Color(SHIRTS[Math.floor(r() * SHIRTS.length)]).multiplyScalar(0.75 + r() * 0.3);
-  const pants = new THREE.Color(PANTS[Math.floor(r() * PANTS.length)]);
-  const hair = HAIR[Math.floor(r() * HAIR.length)];
-  const longSleeve = r() < 0.5 || isRiot;
+  const tone = isLive ? 'living' : isRun ? 'fresh' : isBloat ? 'bloat' : ['grey', 'yellow', 'blue'][Math.floor(r() * 3)];
+  const shirt = isLive ? new THREE.Color(CARDIGANS[Math.floor(r() * CARDIGANS.length)]) : new THREE.Color(SHIRTS[Math.floor(r() * SHIRTS.length)]).multiplyScalar(0.75 + r() * 0.3);
+  const pants = isLive ? new THREE.Color('#34353b') : new THREE.Color(PANTS[Math.floor(r() * PANTS.length)]);
+  const hair = isLive ? ['#8f8981', '#5b4330', '#b8b1a6'][Math.floor(r() * 3)] : HAIR[Math.floor(r() * HAIR.length)];
+  const longSleeve = isLive || r() < 0.5 || isRiot;
   const ps = new PartSet(Math.floor(r() * 1e5));
   const R = restPose(k);
   const belly = isBloat ? 1.55 : 1;
-  const wear = isRun ? 0.35 : isBloat ? 1 : 0.55 + r() * 0.45;   // how far gone the clothes are
+  const wear = isLive ? 0 : isRun ? 0.35 : isBloat ? 1 : 0.55 + r() * 0.45;   // how far gone the clothes are
   // where the shirt is ripped open, with the wound under it: angle round the body, height, size
   const rips = [];
-  const nRips = isRiot ? 0 : isRun ? (r() < 0.5 ? 1 : 0) : 1 + Math.floor(r() * (isBloat ? 3 : 2.4));
+  const nRips = isLive || isRiot ? 0 : isRun ? (r() < 0.5 ? 1 : 0) : 1 + Math.floor(r() * (isBloat ? 3 : 2.4));
   for (let i = 0; i < nRips; i++) rips.push({ a: (r() - 0.5) * 2 * Math.PI, y: 1.05 + r() * 0.28, w: 0.16 + r() * 0.28, h: 0.03 + r() * 0.055 });
   const BITES = { neck: [0.045, 1.52, 0.02, 0.035], shoulder: [0.16, 1.43, 0.03, 0.05], fore: [0.205, 1.0, 0.035, 0.04] };
-  const biteAt = r() < 0.6 ? BITES[['neck', 'shoulder', 'fore'][Math.floor(r() * 3)]] : null;
+  const biteAt = isLive ? null : r() < 0.6 ? BITES[['neck', 'shoulder', 'fore'][Math.floor(r() * 3)]] : null;
   const biteSide = r() < 0.5 ? 1 : -1;
-  const bloodBib = isRun ? 0.35 : 0.45 + r() * 0.55;   // how much has run down from the mouth
+  const bloodBib = isLive ? 0 : isRun ? 0.35 : 0.45 + r() * 0.55;   // how much has run down from the mouth
 
   // --- painters ---
   const ripHit = (v, grow) => {
@@ -234,7 +246,24 @@ function buildBody(type, seed) {
     }
     return best;
   };
+  // living skin: even tone, a flush on the cheeks, lips, soft shade round the eyes
+  const liveSkin = (v, c) => {
+    const n = n3(v.x * 7, v.y * 7, v.z * 7, ps.seed), m = n3(v.x * 23, v.y * 23, v.z * 23, ps.seed + 4);
+    c.setRGB(0.95 + n * 0.08, 0.92 + n * 0.06, 0.9 + n * 0.05).multiplyScalar(0.95 + m * 0.07);
+    if (v.y > 1.55 && v.z > 0.03) {
+      for (const sx of [1, -1]) {
+        const d = Math.hypot(v.x - sx * 0.033, (v.y - 1.684) * 1.3);
+        if (d < 0.03) c.multiplyScalar(1 - (1 - d / 0.03) * 0.22);
+        const ch = Math.hypot(v.x - sx * 0.05, v.y - 1.64);
+        if (ch < 0.032) c.lerp(_bl.set('#e09a88'), (1 - ch / 0.032) * 0.3);
+      }
+      const lip = Math.hypot(v.x * 1.15, (v.y - 1.619) * 2.4);
+      if (lip < 0.032 && v.z > 0.07) c.lerp(_bl.set('#a35d54'), Math.min(1, (0.032 - lip) * 70) * 0.7);
+    }
+    if (v.y < 0.93 && v.y > 0.74 && Math.abs(v.x) > 0.15) c.lerp(_bl.set('#e7b49f'), 0.15);
+  };
   const skinCol = (v, c) => {
+    if (isLive) return liveSkin(v, c);
     const n = n3(v.x * 7, v.y * 7, v.z * 7, ps.seed);
     const m = n3(v.x * 23, v.y * 23, v.z * 23, ps.seed + 4);
     c.setRGB(0.88 + n * 0.2, 0.88 + n * 0.16, 0.9 + n * 0.12).multiplyScalar(0.92 + m * 0.12);
@@ -287,7 +316,7 @@ function buildBody(type, seed) {
       const e = ripHit(v, 1.9);
       if (e < 1) c.lerp(_bl.set('#3a0b08'), (1 - e) * 0.85);
     }
-    if (n3(v.x * 70, v.y * 70, v.z * 70, ps.seed + 17) > 0.83) c.lerp(_bl.set('#3a0d09'), 0.6);   // fine spatter
+    if (!isLive && n3(v.x * 70, v.y * 70, v.z * 70, ps.seed + 17) > 0.83) c.lerp(_bl.set('#3a0d09'), 0.6);   // fine spatter
   };
   const dark = (hex) => (v, c) => { c.set(hex).multiplyScalar(0.85 + n3(v.x * 30, v.y * 30, v.z * 30, ps.seed) * 0.3); };
 
@@ -296,7 +325,7 @@ function buildBody(type, seed) {
     const sh = sstep(1.32, 1.43, v.y);
     v.x *= (1 + 0.2 * sh) * k;
     v.z *= 0.66 * (1 - 0.12 * sh) * (v.z > 0 && v.y < 1.2 && v.y > 0.98 ? belly : 1) * k;
-    if (v.z > 0 && v.y > 1.16 && v.y < 1.36) v.z += Math.max(0, Math.sin(v.y * 140)) * 0.0025; // ribs through skin
+    if (!isLive && v.z > 0 && v.y > 1.16 && v.y < 1.36) v.z += Math.max(0, Math.sin(v.y * 140)) * 0.0025; // ribs through skin
     if (v.y > 1.36) v.z -= sstep(1.36, 1.5, v.y) * 0.01;
   };
   const torsoP = [[0.0, 0.86], [0.07, 0.87], [0.15, 0.92], [0.165, 0.98], [0.15, 1.04], [0.128, 1.1], [0.135, 1.17], [0.158, 1.24], [0.172, 1.32], [0.176, 1.38], [0.165, 1.44], [0.1, 1.49], [0.055, 1.51], [0.0, 1.52]];
@@ -305,7 +334,7 @@ function buildBody(type, seed) {
   // shirt: drapes from the chest (loose over the waist), flares at a ragged hem of hanging strips
   const drape = (rr, y) => rr <= 0 ? 0 : y < 1.3 ? Math.max(rr + 0.016, 0.17) + Math.max(0, 1.03 - y) * 0.35 : rr + 0.015;
   const shirtP = torsoP.filter(([, y]) => y > 0.95).map(([rr, y]) => [drape(rr, y), y]);
-  ps.add('cloth', lathe([[drape(0.16, 0.9), 0.9], ...shirtP], { segs: 30 }), 'spine', { color: clothCol(shirt, { bib: true, soak: true }), amp: 0.006, wrinkle: 0.011, shape: torsoShape, weights: torsoW, hem: [0.9, 0.16 * wear], rips, tearTop: [1.505, 0.02] });
+  ps.add('cloth', lathe([[drape(0.16, 0.9), 0.9], ...shirtP], { segs: 30 }), 'spine', { color: clothCol(shirt, { bib: true, soak: true }), amp: 0.006, wrinkle: 0.011, shape: torsoShape, weights: torsoW, hem: [0.9, 0.16 * wear], rips, tearTop: isLive ? null : [1.505, 0.02] });
   // pants top
   ps.add('cloth', lathe([[0.075, 0.84], [0.17, 0.92], [0.18, 0.99], [0.165, 1.05], [0.15, 1.07]], { segs: 26 }), 'hips', { color: clothCol(pants), amp: 0.004, wrinkle: 0.005, shape: torsoShape, weights: torsoW });
   if (isRiot) {
@@ -323,7 +352,7 @@ function buildBody(type, seed) {
     // eye sockets
     for (const sx of [1, -1]) {
       const d = Math.hypot(x - sx * 0.033, (y - 0.013) * 1.2);
-      if (z > 0.04 && d < 0.026) dz -= Math.pow(1 - d / 0.026, 1.5) * 0.017;
+      if (z > 0.04 && d < 0.026) dz -= Math.pow(1 - d / 0.026, 1.5) * (isLive ? 0.005 : 0.017);
     }
     // brow ridge
     if (z > 0.05 && y > 0.026 && y < 0.045) dz += 0.006 * (1 - Math.abs(y - 0.035) / 0.01);
@@ -334,10 +363,10 @@ function buildBody(type, seed) {
       const dc = Math.hypot(x - sx * 0.052, y + 0.004);
       if (dc < 0.02 && z > 0.02) { dx += sx * 0.004; dz += 0.004; }
       const dh = Math.hypot(x - sx * 0.046, y + 0.035);
-      if (dh < 0.025 && z > 0.0) { dx -= sx * (1 - dh / 0.025) * 0.012; }
+      if (!isLive && dh < 0.025 && z > 0.0) { dx -= sx * (1 - dh / 0.025) * 0.012; }
     }
     // mouth pulled open
-    if (z > 0.05 && Math.abs(x) < 0.028 && y > -0.058 && y < -0.036) dz -= 0.01 * (1 - Math.abs(x) / 0.028);
+    if (z > 0.05 && Math.abs(x) < 0.028 && y > -0.058 && y < -0.036) dz -= (isLive ? 0.0035 : 0.01) * (1 - Math.abs(x) / 0.028);
     // jawline and chin
     if (y < -0.06) { dx -= x * 0.12; dz += z > 0 ? 0.004 : 0; }
     if (z < -0.02) dz -= 0.008 * sstep(-0.02, -0.09, z);
@@ -348,25 +377,43 @@ function buildBody(type, seed) {
     const j = z > -0.03 ? sstep(-0.04, -0.06, y) : 0;
     return ['head', 'jaw', j];
   };
-  ps.add('skin', ellipsoid(0.092, 0.117, 0.104, 44, 34), 'head', { at: [HC.x, HC.y, HC.z], color: skinCol, amp: 0.003, freq: 34, shape: headShape, weights: headW });
+  ps.add('skin', ellipsoid(0.092, 0.117, 0.104, isLive ? 72 : 44, isLive ? 56 : 34), 'head', { at: [HC.x, HC.y, HC.z], color: skinCol, amp: isLive ? 0.0012 : 0.003, freq: 34, shape: headShape, weights: headW });
   for (const sx of [1, -1]) {
     const e = eye(sx);
+    if (isLive) {
+      // white, iris, pupil, set just proud of the skin; worried brows, inner ends raised
+      ps.add('misc', ellipsoid(0.0145, 0.0095, 0.012, 18, 12), 'head', { at: [e.x, e.y, 0.096], color: '#e6e0d6', amp: 0 });
+      ps.add('misc', ellipsoid(0.0062, 0.0062, 0.0025, 14, 8), 'head', { at: [e.x, e.y, 0.1068], color: '#4a3526', amp: 0 });
+      ps.add('misc', ellipsoid(0.0029, 0.0029, 0.001, 10, 6), 'head', { at: [e.x, e.y, 0.1089], color: '#050404', amp: 0 });
+      ps.add('misc', capsule(0.0032, 0.022, 6), 'head', { at: [e.x + sx * 0.002, e.y + 0.019, 0.1035], rot: [0, 0, Math.PI / 2 - sx * 0.22], color: dark(hair), amp: 0 });
+      ps.add('skin', ellipsoid(0.011, 0.024, 0.017, 10, 8), 'head', { at: [sx * 0.091, 1.665, 0.002], color: skinCol, amp: 0.002 });
+      continue;
+    }
     ps.add('misc', ellipsoid(0.017, 0.012, 0.01, 12, 8), 'head', { at: [e.x, e.y, e.z - 0.008], color: '#120a08', amp: 0 });
     ps.add('misc', ellipsoid(0.0098, 0.0098, 0.0098, 10, 8), 'head', { at: [e.x, e.y, e.z - 0.002], color: '#bdb69a', amp: 0 });
     ps.add('skin', ellipsoid(0.011, 0.024, 0.017, 10, 8), 'head', { at: [sx * 0.091, 1.665, 0.002], color: skinCol, amp: 0.002 });
   }
-  ps.add('misc', ellipsoid(0.026, 0.014, 0.02, 12, 8), 'head', { at: [0, 1.618, 0.082], color: '#160504', amp: 0 });
-  ps.add('misc', new THREE.BoxGeometry(0.042, 0.008, 0.01, 4, 1, 1), 'head', { at: [0, 1.625, 0.096], color: dark('#a0966f'), amp: 0.0012, freq: 200 });
-  ps.add('misc', new THREE.BoxGeometry(0.038, 0.007, 0.01, 4, 1, 1), 'jaw', { at: [0, 1.611, 0.094], color: dark('#958a66'), amp: 0.0012, freq: 200 });
+  if (isLive) {
+    ps.add('misc', ellipsoid(0.021, 0.009, 0.016, 12, 8), 'head', { at: [0, 1.618, 0.088], color: '#2a0d0a', amp: 0 });
+    ps.add('misc', new THREE.BoxGeometry(0.034, 0.006, 0.008, 4, 1, 1), 'head', { at: [0, 1.6235, 0.0985], color: '#d9d2c2', amp: 0 });
+  } else {
+    ps.add('misc', ellipsoid(0.026, 0.014, 0.02, 12, 8), 'head', { at: [0, 1.618, 0.082], color: '#160504', amp: 0 });
+    ps.add('misc', new THREE.BoxGeometry(0.042, 0.008, 0.01, 4, 1, 1), 'head', { at: [0, 1.625, 0.096], color: dark('#a0966f'), amp: 0.0012, freq: 200 });
+    ps.add('misc', new THREE.BoxGeometry(0.038, 0.007, 0.01, 4, 1, 1), 'jaw', { at: [0, 1.611, 0.094], color: dark('#958a66'), amp: 0.0012, freq: 200 });
+  }
   if (isRiot) {
     ps.add('misc', new THREE.SphereGeometry(0.128, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), 'head', { at: [0, 1.672, 0.0], color: dark('#15171a'), amp: 0 });
     ps.add('misc', new THREE.SphereGeometry(0.132, 18, 8, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.36, Math.PI * 0.2), 'head', { at: [0, 1.672, 0.004], color: '#262b30', amp: 0 });
   } else {
-    const bald = r() < 0.22;
-    if (!bald) ps.add('misc', new THREE.SphereGeometry(0.099, 30, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), 'head', { at: [0, 1.672, -0.004], rot: [-0.3, 0, 0], color: dark(hair), amp: 0.004, tear: 0.22 });
+    const bald = isLive ? false : r() < 0.22;
+    if (isLive) {
+      // a tidy head of hair: a cap shaped to the skull, hairline high on the brow, down to the nape
+      const cap = new THREE.SphereGeometry(1, 44, 22, 0, Math.PI * 2, 0, Math.PI * 0.56).rotateX(-0.65).scale(0.099, 0.125, 0.111);
+      ps.add('misc', cap, 'head', { at: [HC.x, HC.y + 0.002, HC.z - 0.003], color: dark(hair), amp: 0.0025, freq: 70 });
+    } else if (!bald) ps.add('misc', new THREE.SphereGeometry(0.099, 30, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), 'head', { at: [0, 1.672, -0.004], rot: [-0.3, 0, 0], color: dark(hair), amp: 0.004, tear: 0.22 });
     // matted clumps hanging off the scalp: longer at the back, a few lank strands over the brow
     const up = new THREE.Vector3(0, -1, 0), q = new THREE.Quaternion();
-    const nStr = bald ? 4 + Math.floor(r() * 4) : 16 + Math.floor(r() * 14);
+    const nStr = isLive ? 0 : bald ? 4 + Math.floor(r() * 4) : 16 + Math.floor(r() * 14);
     for (let i = 0; i < nStr; i++) {
       const th = 0.35 + r() * 1.15, ph = r() * Math.PI * 2;
       const front = Math.cos(ph) > 0.5;
@@ -404,7 +451,7 @@ function buildBody(type, seed) {
     for (let f = 0; f < 4; f++) {
       const fz = 0.03 - f * 0.012;
       const len = [0.042, 0.048, 0.046, 0.038][f];
-      ps.add('skin', capsule(0.0072, len), 'hand' + L, { at: [hx + s * 0.003, 0.81 - (0.048 - len) * 0.5, fz], rot: [0.55 + f * 0.08, 0, 0], color: (v, c) => { skinCol(v, c); c.multiplyScalar(0.72); }, amp: 0.0008 });
+      ps.add('skin', capsule(0.0072, len), 'hand' + L, { at: [hx + s * 0.003, 0.81 - (0.048 - len) * 0.5, fz], rot: [isLive ? 0.18 + f * 0.05 : 0.55 + f * 0.08, 0, 0], color: (v, c) => { skinCol(v, c); c.multiplyScalar(isLive ? 0.96 : 0.72); }, amp: 0.0008 });
     }
     ps.add('skin', capsule(0.0078, 0.032), 'hand' + L, { at: [hx - s * 0.012, 0.85, 0.034], rot: [0.7, 0, s * 0.45], color: skinCol, amp: 0.0008 });
   }
@@ -429,7 +476,7 @@ function buildBody(type, seed) {
     ps.add('cloth', lathe([[legP[0][0] + 0.004, 0.045], ...legP], { segs: 18 }), 'shin' + L, { color: clothCol(pants), amp: 0.006, wrinkle: 0.012, shape: limb, axis: [lx, 0], hem: [0.045, (0.05 + r() * 0.1) * wear], rips: r() < 0.35 * wear ? [{ a: Math.PI + (r() - 0.5) * 2, y: 0.25 + r() * 0.15, w: 0.45, h: 0.05 }] : null });
     if (isRiot) ps.add('misc', ellipsoid(0.07, 0.11, 0.05, 14, 10), 'shin' + L, { at: [lx, 0.4, 0.05], color: dark('#1b1d1f'), amp: 0 });
     const shoe = isRiot ? '#111214' : ['#2a2622', '#3b3530', '#4a443e', '#1c1c1c', '#5a4e42', '#6b6a66'][Math.floor(r() * 6)];
-    if (!isRiot && !isRun && r() < 0.16) {
+    if (!isLive && !isRiot && !isRun && r() < 0.16) {
       // lost a shoe somewhere on the interstate: a filthy bare foot
       ps.add('skin', ellipsoid(0.043, 0.032, 0.112, 16, 10), 'foot' + L, { at: [lx, 0.034, 0.05], color: skinCol, amp: 0.003, shape: (v) => { if (v.y < 0.012) v.y = 0.006 + (v.y - 0.006) * 0.2; } });
       for (let t = 0; t < 5; t++) ps.add('skin', ellipsoid(0.0095 - t * 0.0008, 0.009, 0.014, 8, 6), 'foot' + L, { at: [lx + s * (0.026 - t * 0.012), 0.016, 0.152 - t * 0.006], color: skinCol, amp: 0.001 });
@@ -451,11 +498,7 @@ function buildBody(type, seed) {
 
 // opts.unique: build a one-off body for this seed (the intro's close-up walker)
 // opts.variant: use that shared body (the loading screen draws each once)
-export function createZombie(type = 'walker', seed = 1, { unique = false, variant } = {}) {
-  const { geo, tone, S, R } = bodyFor(type, seed, unique, variant);
-  const r = rng(Math.floor(seed * 1e6) + 91);
-  const M = materials();
-  const isRiot = type === 'riot', isBloat = type === 'bloater', isCrawl = type === 'crawler', isRun = type === 'runner';
+function rigMesh(geo, S, R, mats) {
   const bones = BONES.map(name => { const b = new THREE.Bone(); b.name = name; return b; });
   for (const name of BONES) {
     const b = bones[BI[name]];
@@ -469,7 +512,7 @@ export function createZombie(type = 'walker', seed = 1, { unique = false, varian
       b.position.set(p[0] * S, p[1] * S, p[2] * S);
     }
   }
-  const mesh = new THREE.SkinnedMesh(geo, [M.skins[tone], M.cloth, M.misc]);
+  const mesh = new THREE.SkinnedMesh(geo, mats);
   mesh.add(bones[0]);
   mesh.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(bones));
@@ -479,11 +522,18 @@ export function createZombie(type = 'walker', seed = 1, { unique = false, varian
   // a fixed bound for draw sorting: otherwise three skins every vertex on the CPU to find one (~50 ms)
   mesh.boundingSphere = geo.boundingSphere.clone();
   mesh.boundingSphere.radius *= 1.35;
+  return { mesh, B: Object.fromEntries(BONES.map(n => [n, bones[BI[n]]])) };
+}
 
+export function createZombie(type = 'walker', seed = 1, { unique = false, variant } = {}) {
+  const { geo, tone, S, R } = bodyFor(type, seed, unique, variant);
+  const r = rng(Math.floor(seed * 1e6) + 91);
+  const M = materials();
+  const isRiot = type === 'riot', isBloat = type === 'bloater', isCrawl = type === 'crawler', isRun = type === 'runner';
+  const { mesh, B } = rigMesh(geo, S, R, [M.skins[tone], M.cloth, M.misc]);
   const root = new THREE.Group();
   if (!isBloat) root.scale.setScalar(0.96 + r() * 0.08);
   root.add(mesh);
-  const B = Object.fromEntries(BONES.map(n => [n, bones[BI[n]]]));
   const hipsY = B.hips.position.y;
 
   // ---------- animation ----------
@@ -670,4 +720,66 @@ export function createZombie(type = 'walker', seed = 1, { unique = false, varian
   };
   pose(0, { moving: false });
   return api;
+}
+
+// ---------- the living ----------
+// No. 14's resident in the intro: the same body pipeline with nothing rotten in it, and an
+// upright, breathing pose the shot steers: where to look, how afraid, a gasp, the left hand at
+// the collar, the right reaching out, and a walk (a negative speed backs away).
+export function createResident(seed = 0.62) {
+  const key = 'living:' + seed;
+  let body = bodies.get(key);
+  if (!body) { body = buildBody('living', seed); bodies.set(key, body); }
+  const { geo, S, R } = body;
+  const M = materials();
+  const { mesh, B } = rigMesh(geo, S, R, [livingSkin(), M.cloth, M.misc]);
+  const root = new THREE.Group();
+  root.add(mesh);
+  const hipsY = B.hips.position.y;
+  const set = (b, x, y, z) => B[b].rotation.set(x, y, z);
+  const mix = (a, b, t) => a + (b - a) * t;
+  const A = { t: 0, ph: 0, fear: 0, gasp: 0, clutch: 0, reach: 0, yaw: 0, pitch: 0, walk: 0 };
+  const ease = (k, goal, rate, dt) => { A[k] += ((goal ?? 0) - A[k]) * Math.min(1, dt * rate); };
+
+  function update(dt, o = {}) {
+    A.t += dt;
+    ease('fear', o.fear, 3, dt); ease('gasp', o.gasp, 10, dt); ease('clutch', o.clutch, 5, dt);
+    ease('reach', o.reach, 7, dt); ease('yaw', o.yaw, o.snap ? 16 : 5, dt); ease('pitch', o.pitch, 6, dt);
+    ease('walk', o.walk, 9, dt);
+    const t = A.t, f = A.fear, w = A.walk;
+    A.ph += dt * (w / 1.3) * Math.PI * 2;
+    const s = Math.sin(A.ph), c = Math.cos(A.ph), mv = Math.min(1, Math.abs(w) * 1.5);
+    const breath = Math.sin(t * (1.7 + f * 3.4));
+    B.hips.position.y = hipsY - 0.008 - f * 0.018 - Math.abs(s) * 0.022 * mv;
+    set('hips', 0.02, s * 0.08 * mv, Math.sin(t * 0.6) * 0.012 * (1 - mv));
+    set('spine', 0.03 - f * 0.05 + 0.04 * mv, A.yaw * 0.12 - s * 0.05 * mv, 0);
+    set('chest', 0.02 - f * 0.05 + breath * (0.01 + f * 0.014), A.yaw * 0.16, 0);
+    set('neck', 0.05 + A.pitch * 0.4 - f * 0.03, A.yaw * 0.32, 0);
+    set('head', A.pitch * 0.6 - f * 0.07 - A.gasp * 0.06, A.yaw * 0.5, Math.sin(t * 0.7) * 0.02 * (1 - f));
+    set('jaw', 0.015 + A.gasp * 0.2 + f * 0.03, 0, 0);
+    for (const sd of [1, -1]) {
+      const L = sd > 0 ? 'L' : 'R';
+      const sp = sd > 0 ? s : -s;
+      set('shoulder' + L, 0, 0, sd * (0.02 + f * 0.09 + breath * 0.006));
+      let ax = 0.04 + sp * 0.3 * mv, ay = 0, az = sd * 0.08, fx = -0.2 - mv * 0.2, hx = 0.12;
+      if (sd > 0) { ax = mix(ax, -0.5, A.clutch); ay = mix(ay, 0.35, A.clutch); az = mix(az, -0.22, A.clutch); fx = mix(fx, -2.15, A.clutch); hx = mix(hx, 0.4, A.clutch); }
+      else { ax = mix(ax, -1.25, A.reach); az = mix(az, 0.25, A.reach); fx = mix(fx, -0.25, A.reach); hx = mix(hx, -0.2, A.reach); }
+      set('arm' + L, ax, ay, az);
+      set('fore' + L, fx, 0, 0);
+      set('hand' + L, hx, 0, 0);
+      // an easy stance with the weight on one leg, or a walk
+      const th = -sp * 0.38 * mv + (sd > 0 ? -0.03 : 0.02) * (1 - mv) - f * 0.04;
+      const knee = Math.max(0, sd > 0 ? c : -c) * 0.7 * mv + 0.05 + f * 0.05;
+      set('thigh' + L, th, sd * 0.06 * (1 - mv), sd * 0.02);
+      set('shin' + L, knee, 0, 0);
+      set('foot' + L, -(th + knee) * 0.5, 0, 0);
+    }
+  }
+  update(0);
+  return {
+    root, mesh, bones: B, update,
+    headWorld(out = new THREE.Vector3()) { return B.head.getWorldPosition(out); },
+    // between the eyes (the head bone itself sits down at the jaw hinge)
+    faceWorld(out = new THREE.Vector3()) { B.head.updateWorldMatrix(true, false); return B.head.localToWorld(out.set(0, 0.098 * S, 0.08 * S)); },
+  };
 }

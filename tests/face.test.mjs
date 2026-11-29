@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PERSONALITIES, newFaceState, stepFace, expression } from '../src/actors/faceExpr.js';
+import { PERSONALITIES, newFaceState, stepFace, expression, lidEdges } from '../src/actors/faceExpr.js';
 import { PLANTS } from '../src/game/config.js';
 
 const steady = () => 0.5;   // a deterministic stand-in for Math.random
@@ -102,5 +102,30 @@ test('expressions stay in range whatever happens at once', () => {
     const e = settled(type, { atk: 1, pain: 1, hp: 0, alertGoal: 1 }, 0.05);
     for (const v of [...e.open, ...e.lower, e.mouth.open, e.mouth.smirk, e.mouth.pucker]) assert.ok(v >= 0 && v <= 1, `${type}: ${v}`);
     assert.ok(e.mouth.curve >= -1 && e.mouth.curve <= 1);
+  }
+});
+
+// lid edges are heights on the eye's face (-1 bottom .. 1 top); the pupil sits at 0
+test('a resting eye, however heavy-lidded, still shows its pupil', () => {
+  for (const type of Object.keys(PERSONALITIES)) {
+    const E = settled(type);
+    for (let i = 0; i < 2; i++) {
+      const { up, lo } = lidEdges(E, i);
+      assert.ok(up > 0.05, `${type} eye ${i}: upper lid at ${up.toFixed(2)} covers the pupil`);
+      assert.ok(lo < -0.3, `${type} eye ${i}: lower lid at ${lo.toFixed(2)} rides too high`);
+    }
+  }
+});
+
+test('a shut eye closes the upper lid onto the lower one', () => {
+  const { up, lo } = lidEdges({ open: [0, 0], lower: [0.8, 0.8] }, 0);
+  assert.ok(up < lo, `upper ${up} should pass the lower ${lo}`);
+});
+
+test('an alarmed eye opens wider than a resting one', () => {
+  for (const type of Object.keys(PERSONALITIES)) {
+    const rest = lidEdges(settled(type), 1).up;
+    const alarmed = lidEdges(settled(type, { alertGoal: 1, alert: 1 }), 1).up;
+    assert.ok(alarmed > rest, `${type}: alarmed ${alarmed} vs resting ${rest}`);
   }
 });

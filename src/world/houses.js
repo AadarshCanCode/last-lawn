@@ -41,9 +41,15 @@ export function buildHouse(spec) {
   const stepMat = std({ ...concrete('step', { seams: false, tone: 0.5 }), color: '#ffffff' });
 
   const wallTop = FOUND + STORY * 2;
-  // foundation + walls
+  // foundation + walls. The front is built round a short entry hall, so the door opens on a
+  // hallway rather than a solid wall (the intro's resident backs into it; a broken door shows it)
+  const HALL = 1.3, hx = 0.58, hy = FOUND + 2.3;
+  const sUV = { uv: { scale: 2.4 } };
   boxAt(b, brickMat, -W / 2 - 0.05, 0, -D - 0.05, W / 2 + 0.05, FOUND, 0.05, { uv: { scale: 2 } });
-  boxAt(b, sidingMat, -W / 2, FOUND, -D, W / 2, wallTop, 0, { uv: { scale: 2.4 } });
+  boxAt(b, sidingMat, -W / 2, FOUND, -D, W / 2, wallTop, -HALL, sUV);
+  boxAt(b, sidingMat, -W / 2, FOUND, -HALL, -hx, wallTop, 0, sUV);
+  boxAt(b, sidingMat, hx, FOUND, -HALL, W / 2, wallTop, 0, sUV);
+  boxAt(b, sidingMat, -hx, hy, -HALL, hx, wallTop, 0, sUV);
   // corner boards + frieze
   for (const sx of [-1, 1]) boxAt(b, trimMat, sx * W / 2 - 0.09, FOUND, -0.06, sx * W / 2 + 0.09, wallTop, 0.06);
   boxAt(b, trimMat, -W / 2 - 0.05, wallTop - 0.22, -0.03, W / 2 + 0.05, wallTop, 0.08);
@@ -124,7 +130,27 @@ export function buildHouse(spec) {
   boxAt(b, trimMat, -dw / 2 - 0.14, ph, -0.02, -dw / 2, ph + dh + 0.14, 0.08);
   boxAt(b, trimMat, dw / 2, ph, -0.02, dw / 2 + 0.14, ph + dh + 0.14, 0.08);
   boxAt(b, trimMat, -dw / 2 - 0.14, ph + dh, -0.02, dw / 2 + 0.14, ph + dh + 0.18, 0.08);
-  boxAt(b, darkTrim, -dw / 2, ph, -0.06, dw / 2, ph + dh, -0.01, { cast: false });
+
+  // the hall: papered walls, boards and a runner, a picture, a lamp at the far end. Its glow is
+  // emissive (no extra light), and goes out with the windows when the house is darkened.
+  const hallLit = !spec.abandoned;
+  const glow = (color, hex, k) => std({ color: hallLit ? color : '#2c2822', roughness: 0.9, emissive: hex, emissiveIntensity: hallLit ? k : 0 });
+  const hallWall = glow('#b39c78', '#ffad62', 0.3), hallBack = glow('#c2a57b', '#ffb86e', 0.5);
+  const hallFloor = std({ ...wood('hall', '#4a3324'), color: '#ffffff', emissive: '#ff9c50', emissiveIntensity: hallLit ? 0.06 : 0 });
+  const lampMat = std({ color: '#fff1d6', emissive: '#ffc27a', emissiveIntensity: hallLit ? 2.4 : 0, roughness: 0.4 });
+  const flat = { cast: false };
+  boxAt(b, hallWall, -hx, ph, -HALL, -hx + 0.02, hy, -0.02, flat);
+  boxAt(b, hallWall, hx - 0.02, ph, -HALL, hx, hy, -0.02, flat);
+  boxAt(b, hallWall, -hx, hy - 0.02, -HALL, hx, hy, -0.02, flat);
+  boxAt(b, hallBack, -hx, ph, -HALL, hx, hy, -HALL + 0.02, flat);
+  boxAt(b, hallFloor, -hx, ph, -HALL, hx, ph + 0.015, -0.02, { cast: false, uv: { scale: 1.2 } });
+  boxAt(b, std({ color: '#5a211c', roughness: 1 }), -0.3, ph + 0.015, -HALL + 0.12, 0.3, ph + 0.022, -0.15, flat);
+  boxAt(b, std({ color: '#3a281c', roughness: 0.6 }), -0.24, ph + 1.3, -HALL + 0.02, 0.24, ph + 1.72, -HALL + 0.045, flat);
+  const picture = glow('#6f7d6a', '#ffcf9a', 0.25);
+  boxAt(b, picture, -0.19, ph + 1.35, -HALL + 0.045, 0.19, ph + 1.67, -HALL + 0.05, flat);
+  b.add(SPH, lampMat, mat4(0, hy - 0.2, -HALL + 0.45, 0, 0, 0, 0.17, 0.13, 0.17), flat);
+  b.add(CYL, darkTrim, mat4(0, hy - 0.08, -HALL + 0.45, 0, 0, 0, 0.012, 0.16, 0.012), flat);
+  if (hallLit) winMats.push(hallWall, hallBack, hallFloor, lampMat, picture);
 
   // house number
   if (spec.number) {
