@@ -125,7 +125,10 @@ export function buildStreetlights(root, positions) {
   const b = new Batch();
   const lights = [];
   const headMat = new THREE.MeshStandardMaterial({ color: '#d9c7a0', emissive: '#ffd08a', emissiveIntensity: 4 });
-  for (const { x, z, side = 1, light = true, flicker = false } of positions) {
+  // pool: a tight cone aimed under the head, so each lamp throws a pool you can see from the board;
+  // wide: the old broad wash (the off-ramp's sodium lamp lights the whole curve the horde comes down)
+  const CONES = { pool: { i: 70, dist: 24, angle: 0.66, pen: 0.55, reach: 2.3 }, wide: { i: 60, dist: 26, angle: 0.95, pen: 0.65, reach: 3.4 } };
+  for (const { x, z, side = 1, light = true, flicker = false, cone = 'pool' } of positions) {
     b.add(CYL, poleMat, mat4(x, 3.6, z, 0, 0, 0, 0.16, 7.2, 0.16));
     b.add(CYL, poleMat, mat4(x, 7.15, z + side * 0.9, Math.PI / 2 - 0.12 * side, 0, 0, 0.09, 1.9, 0.09));
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.7), headMat.clone());
@@ -133,11 +136,12 @@ export function buildStreetlights(root, positions) {
     head.castShadow = true;
     root.add(head);
     if (light) {
-      const s = new THREE.SpotLight('#ffc27a', 70, 24, 0.66, 0.55, 1.6);
+      const k = CONES[cone];
+      const s = new THREE.SpotLight(cone === 'wide' ? '#ffcc85' : '#ffc27a', k.i, k.dist, k.angle, k.pen, 1.6);
       s.position.copy(head.position).add(new THREE.Vector3(0, -0.12, 0));
-      s.target.position.set(x, 0, z + side * 2.3);
+      s.target.position.set(x, 0, z + side * k.reach);
       root.add(s, s.target);
-      lights.push({ light: s, head, base: 60, flicker });
+      lights.push({ light: s, head, base: k.i, flicker });
     } else {
       head.material.emissiveIntensity = 0;
     }

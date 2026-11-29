@@ -183,6 +183,7 @@ export function createActorView(scene, world, { particles, audio, cameras }) {
     audio.play('rustle', { at: v.slot.position, vol: 0.5 });
     v.model.die().then(() => {
       root.remove(v.slot);
+      v.model.dispose();
       world.lawnGrass.userData.flatten(v.x, v.z, 0.78, false);
     });
     corpses.push(v);
@@ -416,9 +417,9 @@ export function createActorView(scene, world, { particles, audio, cameras }) {
 
   function clear() {
     for (const v of zombies.values()) { root.remove(v.model.root); v.model.dispose(); }
-    for (const v of plants.values()) { root.remove(v.slot); world.lawnGrass.userData.flatten(v.x, v.z, 0.78, false); }
+    for (const v of plants.values()) { root.remove(v.slot); v.model.dispose(); world.lawnGrass.userData.flatten(v.x, v.z, 0.78, false); }
     for (const c of corpses) {
-      if (c.slot) { root.remove(c.slot); world.lawnGrass.userData.flatten(c.x, c.z, 0.78, false); }
+      if (c.slot) { root.remove(c.slot); c.model.dispose(); world.lawnGrass.userData.flatten(c.x, c.z, 0.78, false); }
       else { root.remove(c.model.root); c.model.dispose(); }
     }
     for (const p of pods.values()) root.remove(p.m);

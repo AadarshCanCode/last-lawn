@@ -71,9 +71,11 @@ function eyeMaterial(type) {
   return m;
 }
 
+// eyes, lids and mouths are shared by every plant: marked so a plant's dispose() leaves them be
 const EYE = new THREE.SphereGeometry(1, 22, 14);
 const LID_UP = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2);
 const LID_LO = new THREE.SphereGeometry(1, 20, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+EYE.userData.shared = LID_UP.userData.shared = LID_LO.userData.shared = true;
 
 // ---------- brows (in eye radii) ----------
 function browGeometry(style, seed) {
@@ -151,6 +153,7 @@ function mouthGeometry(type, w, teeth) {
   merged.morphTargetsRelative = true;
   merged.computeBoundingSphere();
   merged.boundingSphere.radius *= 2;
+  merged.userData.shared = true;
   mouthGeo.set(k, merged);
   return merged;
 }

@@ -32,6 +32,7 @@ function mats() {
     // plain-coloured skins for face parts on plants whose own material is vertex-coloured
     gourdSkin: new THREE.MeshStandardMaterial({ color: '#33431f', roughness: 0.48 }),
     hogSkin: new THREE.MeshStandardMaterial({ color: '#56652f', roughness: 0.6 }),
+    umbelRay: new THREE.MeshStandardMaterial({ color: '#55602e', roughness: 0.6 }),
   };
   // the hedge body is tinted per vertex; it gets its own copy so the face lids keep the plain one
   MAT.hedgeBody = MAT.hedge.clone();
@@ -667,9 +668,7 @@ function hogweed(seed) {
       flowers.push(tiny.clone().translate(end.x + Math.sin(fa) * fr, end.y + 0.02 + (r() - 0.5) * 0.015, end.z + Math.cos(fa) * fr));
     }
   }
-  umbel.add(new THREE.Mesh(mergeGeometries(rays), M.stalk.clone()));
-  umbel.children[0].material.vertexColors = false;
-  umbel.children[0].material.color.set('#55602e');
+  umbel.add(new THREE.Mesh(mergeGeometries(rays), M.umbelRay));
   umbel.add(new THREE.Mesh(mergeGeometries(flowers), M.flower));
   // the elder's face: a swollen node under the flower head, which hangs over it like white hair
   const bulb = knot(0.1, 0.12, 0.09, seed + 2, M.hogSkin);
@@ -733,6 +732,10 @@ export function createPlant(type, seed = Math.random()) {
   const baseHurt = p.hurt;
   p.hurt = (k = 1) => { hurtSpring.v += 2.5; if (baseHurt) baseHurt(k); face?.hurt(k); };
   p.die = () => { dying = true; face?.die(); return new Promise(res => { resolve = res; }); };
+  // every plant's geometry is its own (merged from clones), except the face's shared eyes, lids
+  // and mouth; all materials are shared. Free it once the plant has left the scene, or each one
+  // ever planted stays on the GPU for the rest of the session.
+  p.dispose = () => p.root.traverse(o => { if (o.isMesh && !o.geometry.userData.shared) o.geometry.dispose(); });
   return p;
 }
 
@@ -792,5 +795,6 @@ export function renderPlantIcon(renderer, type) {
   }
   ctx.putImageData(img, 0, 0);
   rt.dispose();
+  p.dispose();
   return cv.toDataURL('image/png');
 }

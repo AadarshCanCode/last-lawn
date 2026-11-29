@@ -79,7 +79,7 @@ export function buildWorld(scene, { quality = 'high', onProgress = () => {} } = 
     { x: 70.5, z: 1.45, side: 1, flicker: true },
   ]);
   // a sodium lamp on the lower curve of the off-ramp (cinematics only): the horde walks down into it
-  streetlights.push(...buildStreetlights(far, [{ x: 82, z: 8.6, side: -1, flicker: true }]));
+  streetlights.push(...buildStreetlights(far, [{ x: 82, z: 8.6, side: -1, flicker: true, cone: 'wide' }]));
   buildPowerLine(root, { x0: -62, x1: 78, z: 12.7 });
   buildClutter(root);
 
