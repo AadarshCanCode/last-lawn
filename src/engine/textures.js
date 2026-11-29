@@ -336,16 +336,29 @@ export function wood(key = 'plank', hex = '#6b5a45') {
   });
 }
 
+// turned garden soil: fine crumb over a broad damp/dry mottle, with round grey pebbles (one
+// jittered point per cell; the cells wrap so the tile stays seamless)
 export function soil() {
   return memo('soil', () => {
-    const size = 256;
-    const f = field(size, size, (u, v, out, x, y) => {
+    const size = 256, cells = 40;
+    const f = field(size, size, (u, v, out) => {
       const n = fbm(u, v, 6, 5, 12);
-      const peb = hash2(Math.floor(u * 64), Math.floor(v * 64), 4) > 0.93 ? 1 : 0;
-      const s = 0.16 + n * 0.12 + peb * 0.12;
-      out.h = n * 0.6 + peb * 0.6;
-      out.r = 0.95;
-      return [s * 1.1, s * 0.85, s * 0.62];
+      const crumb = fbm(u, v, 48, 3, 19);
+      const cx = Math.floor(u * cells), cy = Math.floor(v * cells);
+      let peb = 0;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        const gx = cx + ox, gy = cy + oy;
+        const wx = ((gx % cells) + cells) % cells, wy = ((gy % cells) + cells) % cells;
+        if (hash2(wx, wy, 4) < 0.82) continue;
+        const px = (gx + hash2(wx, wy, 5)) / cells, py = (gy + hash2(wx, wy, 6)) / cells;
+        const r = (0.18 + hash2(wx, wy, 7) * 0.3) / cells;
+        const d = Math.hypot(u - px, v - py) / r;
+        if (d < 1) peb = Math.max(peb, 1 - d * d);
+      }
+      const s = 0.13 + n * 0.12 + (crumb - 0.5) * 0.08 + (peb > 0 ? 0.08 + peb * 0.06 : 0);
+      out.h = n * 0.5 + crumb * 0.3 + peb * 0.7;
+      out.r = peb > 0 ? 0.7 : 0.97;
+      return peb > 0 ? [s * 0.95, s * 0.92, s * 0.86] : [s * 1.08, s * 0.86, s * 0.66];
     });
     return pbr(f, { normalStrength: 3 });
   });

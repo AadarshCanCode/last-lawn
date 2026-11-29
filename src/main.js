@@ -5,6 +5,7 @@ import { buildWorld, LAWN_Y } from './world/index.js';
 import { createParticles } from './fx/particles.js';
 import { createAudio } from './fx/audio.js';
 import { createGameCameras } from './camera/gameCameras.js';
+import { boardExposure } from './camera/exposure.js';
 import { createActorView } from './actors/actorView.js';
 import { createZombie, createResident, prebuildZombies, ZOMBIE_VARIANTS } from './actors/zombieModel.js';
 import { createGhost, createPlant, renderPlantIcon } from './actors/plantModels.js';
@@ -571,13 +572,16 @@ async function boot() {
       if (G.mode === 'ending') { G.endTimer -= dt; if (G.endTimer <= 0) finish(); }
       cameras.update(dt);
       focus.copy(cameras.look);
+      R.renderer.toneMappingExposure = boardExposure(R.camera.position.y);
       updatePlacement(dt);
       if (G.sim) { hud.update(G.sim.state, { selected: G.selected, refund: G.refund }); porchTags(); }
     } else if (G.mode === 'cine') {
+      R.renderer.toneMappingExposure = 1;
       if (!G.freeze) cine.update(dt);
       particles.update(dt, R.camera);
       focus.copy(cine.focus);
     } else {
+      R.renderer.toneMappingExposure = 1;
       menuCamera(G.t, dt);
       particles.update(dt, R.camera);
       focus.copy(menuLook).setY(0);

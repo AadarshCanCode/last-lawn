@@ -133,9 +133,9 @@ export function buildStreetlights(root, positions) {
     head.castShadow = true;
     root.add(head);
     if (light) {
-      const s = new THREE.SpotLight('#ffcc85', 60, 26, 0.95, 0.65, 1.6);
+      const s = new THREE.SpotLight('#ffc27a', 70, 24, 0.66, 0.55, 1.6);
       s.position.copy(head.position).add(new THREE.Vector3(0, -0.12, 0));
-      s.target.position.set(x, 0, z + side * 3.4);
+      s.target.position.set(x, 0, z + side * 2.3);
       root.add(s, s.target);
       lights.push({ light: s, head, base: 60, flicker });
     } else {
@@ -170,7 +170,7 @@ export function buildClutter(root, seed = 5) {
   const b = new Batch();
   const canMat = std({ ...metalPaint('#3c4a3c', 'can'), color: '#ffffff', metalness: 0.4, roughness: 0.6 });
   const bagMat = std({ color: '#111213', roughness: 0.25, metalness: 0.1 });
-  const boxMat = std({ color: '#8a7354', roughness: 0.95 });
+  const boxMat = std({ color: '#66553f', roughness: 1 });
   const mailMat = std({ color: '#2d3035', roughness: 0.5, metalness: 0.5 });
   const hydMat = std({ color: '#8f2a1d', roughness: 0.5, metalness: 0.3 });
   // trash cans, some knocked over
@@ -182,7 +182,12 @@ export function buildClutter(root, seed = 5) {
     const x = -30 + r() * 70, z = r() < 0.5 ? 0.6 + r() * 1.0 : 11.6 + r() * 1.2;
     b.add(SPH, bagMat, mat4(x, 0.32, z, 0, r() * 3, 0, 0.6 + r() * 0.3, 0.45, 0.55));
   }
-  for (let i = 0; i < 5; i++) b.add(BOX, boxMat, mat4(-20 + r() * 50, 0.18, 2.6 + r() * 8, 0, r() * 3, 0.1, 0.5, 0.35, 0.4));
+  // rain-soaked cardboard, half of it trodden flat
+  for (let i = 0; i < 5; i++) {
+    const flat = i % 2 === 1;
+    if (flat) b.add(BOX, boxMat, mat4(-20 + r() * 50, 0.03, 2.6 + r() * 8, 0, r() * 3, 0.02, 0.78, 0.035, 0.56));
+    else b.add(BOX, boxMat, mat4(-20 + r() * 50, 0.17, 2.6 + r() * 8, (r() - 0.5) * 0.2, r() * 3, 0.1, 0.5, 0.33, 0.4));
+  }
   // mailboxes at each defended lot
   for (const x of [-12.6, -2.6, 7.0]) {
     b.add(BOX, woodPoleMat, mat4(x, 0.6, 1.55, 0, 0, 0, 0.09, 1.0, 0.09));

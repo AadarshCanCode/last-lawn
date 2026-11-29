@@ -62,8 +62,9 @@ export function buildGrass(root, regions, { budget = 70000, seed = 3, y = 0.13 }
   mesh.castShadow = false;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const c = new THREE.Color();
-  const greens = [new THREE.Color('#3f5a24'), new THREE.Color('#4d6b2b'), new THREE.Color('#5b7232'), new THREE.Color('#33481d')];
-  const dries = [new THREE.Color('#8a7a48'), new THREE.Color('#6f6238'), new THREE.Color('#9a8a5a')];
+  // deeper, more varied greens and muted straw (the old set lit up as uniform yellow spikes in the low sun)
+  const greens = [new THREE.Color('#3a5522'), new THREE.Color('#46642a'), new THREE.Color('#557034'), new THREE.Color('#2e4419'), new THREE.Color('#4b5c29'), new THREE.Color('#34502a')];
+  const dries = [new THREE.Color('#7a6f47'), new THREE.Color('#665a38'), new THREE.Color('#857852'), new THREE.Color('#5a4a32')];
   let n = 0;
   for (const g of regions) {
     const count = Math.floor((g.x1 - g.x0) * (g.z1 - g.z0) * g.density * scale);
@@ -73,7 +74,7 @@ export function buildGrass(root, regions, { budget = 70000, seed = 3, y = 0.13 }
       const clump = fbm(x * 0.03 + 0.5, z * 0.03 + 0.5, 6, 3, 17);
       if (r() > 0.35 + clump * 0.9) continue;
       const h = g.hMin + (g.hMax - g.hMin) * (r() * 0.6 + clump * 0.6);
-      e.set((r() - 0.5) * 0.5, r() * Math.PI * 2, (r() - 0.5) * 0.5);
+      e.set((r() - 0.5) * 0.7, r() * Math.PI * 2, (r() - 0.5) * 0.7);
       q.setFromEuler(e);
       const w = 0.024 + r() * 0.026;
       s.set(w, h, w);
@@ -82,7 +83,7 @@ export function buildGrass(root, regions, { budget = 70000, seed = 3, y = 0.13 }
       mesh.setMatrixAt(n, m);
       const dryK = Math.min(1, g.dry + (fbm(x * 0.05 + 0.2, z * 0.05 + 0.7, 5, 3, 29) - 0.5) * 0.8);
       c.copy(greens[Math.floor(r() * greens.length)]).lerp(dries[Math.floor(r() * dries.length)], Math.max(0, dryK) * r());
-      c.multiplyScalar(0.75 + r() * 0.4);
+      c.multiplyScalar(0.68 + r() * 0.46);
       mesh.setColorAt(n, c);
       n++;
     }

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { skin as skinTex, cloth as clothTex, rng } from '../engine/textures.js';
+import { weldNormals } from '../engine/geom.js';
 
 // ---------- noise ----------
 function h3(x, y, z, s) {
@@ -97,25 +98,9 @@ function lathe(profile, { segs = 22, step = 0.014 } = {}) {
 function ellipsoid(rx, ry, rz, ws = 18, hs = 14) { return new THREE.SphereGeometry(1, ws, hs).scale(rx, ry, rz); }
 function capsule(r, len, rs = 8) { return new THREE.CapsuleGeometry(r, len, 3, rs); }
 
-// Lathes and spheres repeat the vertices along their seam (for the texture wrap). Averaging the
-// normals of vertices that share a position makes both sides of a seam move together under the
-// noise displacement and shade alike, instead of opening a thin crack down the front of a shirt.
-function weldNormals(g) {
-  const P = g.attributes.position, N = g.attributes.normal, groups = new Map();
-  for (let i = 0; i < P.count; i++) {
-    const key = `${Math.round(P.getX(i) * 1e5)},${Math.round(P.getY(i) * 1e5)},${Math.round(P.getZ(i) * 1e5)}`;
-    const ids = groups.get(key);
-    if (ids) ids.push(i); else groups.set(key, [i]);
-  }
-  for (const ids of groups.values()) {
-    if (ids.length < 2) continue;
-    let x = 0, y = 0, z = 0;
-    for (const i of ids) { x += N.getX(i); y += N.getY(i); z += N.getZ(i); }
-    const l = Math.hypot(x, y, z) || 1;
-    for (const i of ids) N.setXYZ(i, x / l, y / l, z / l);
-  }
-}
-
+// Lathes and spheres repeat the vertices along their seam (for the texture wrap); weldNormals
+// (engine/geom.js) makes both sides of a seam move together under the noise displacement and
+// shade alike, instead of opening a thin crack down the front of a shirt.
 class PartSet {
   constructor(seed) { this.seed = seed; this.skin = []; this.cloth = []; this.misc = []; }
   // hem: [y, length] ragged bottom edge of hanging strips (noise around the garment, so no seam);

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { leafCard, soil, bark, rng, fbm, toTexture } from '../engine/textures.js';
 import { attachFace } from './plantFace.js';
+import { weldNormals } from '../engine/geom.js';
 
 // ---------- shared materials ----------
 let MAT = null;
@@ -11,7 +12,7 @@ function mats() {
   const soilT = soil();
   const barkT = bark('cane');
   MAT = {
-    soil: new THREE.MeshStandardMaterial({ ...soilT, color: '#ffffff', roughness: 1 }),
+    soil: new THREE.MeshStandardMaterial({ ...soilT, color: '#ffffff', roughness: 1, vertexColors: true }),
     cane: new THREE.MeshStandardMaterial({ color: '#4b2b2a', roughness: 0.55, metalness: 0.0 }),
     thorn: new THREE.MeshStandardMaterial({ color: '#b99a7a', roughness: 0.5 }),
     berry: new THREE.MeshStandardMaterial({ color: '#160b16', roughness: 0.18, metalness: 0.1 }),
@@ -20,16 +21,21 @@ function mats() {
     hogLeaf: new THREE.MeshStandardMaterial({ map: leafCard('hogweed'), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }),
     boxLeaf: new THREE.MeshStandardMaterial({ map: leafCard('box'), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8 }),
     hedge: new THREE.MeshStandardMaterial({ ...foliage(), color: '#ffffff', roughness: 0.9 }),
+    burl: new THREE.MeshStandardMaterial({ ...barkT, color: '#8a5a4e', roughness: 0.8 }),
+    burr: new THREE.MeshStandardMaterial({ color: '#4c4724', roughness: 0.6 }),
     wood: new THREE.MeshStandardMaterial({ ...barkT, color: '#8a7a68' }),
     stalk: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
-    gourd: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.0 }),
+    gourd: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.56, metalness: 0.0 }),
     root: new THREE.MeshStandardMaterial({ ...barkT, color: '#6d5a48', roughness: 0.95 }),
     flower: new THREE.MeshStandardMaterial({ color: '#e9e3cf', roughness: 0.7, emissive: '#2a2618', emissiveIntensity: 0.3 }),
     pod: new THREE.MeshStandardMaterial({ color: '#5a5a2e', roughness: 0.6 }),
     // plain-coloured skins for face parts on plants whose own material is vertex-coloured
-    gourdSkin: new THREE.MeshStandardMaterial({ color: '#5d6a2b', roughness: 0.48 }),
+    gourdSkin: new THREE.MeshStandardMaterial({ color: '#33431f', roughness: 0.48 }),
     hogSkin: new THREE.MeshStandardMaterial({ color: '#56652f', roughness: 0.6 }),
   };
+  // the hedge body is tinted per vertex; it gets its own copy so the face lids keep the plain one
+  MAT.hedgeBody = MAT.hedge.clone();
+  MAT.hedgeBody.vertexColors = true;
   return MAT;
 }
 
@@ -96,34 +102,58 @@ function foliage() {
 }
 
 // ---------- helpers ----------
-function taperedTube(curve, segs, radius, radial = 7, taper = 0.75, base = 1) {
+function taperedTube(curve, segs, radius, radial = 7, taper = 0.75, base = 1, ridges = 0) {
   const g = new THREE.TubeGeometry(curve, segs, radius, radial, false);
   const pos = g.attributes.position;
   const p = new THREE.Vector3(), c = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     const ring = Math.floor(i / (radial + 1));
     const t = ring / segs;
+    const flute = ridges ? 1 + Math.cos((i % (radial + 1)) / radial * Math.PI * 2 * ridges) * 0.09 : 1;
     curve.getPointAt(t, c);
-    p.fromBufferAttribute(pos, i).sub(c).multiplyScalar(base * (1 - taper * t)).add(c);
+    p.fromBufferAttribute(pos, i).sub(c).multiplyScalar(base * (1 - taper * t) * flute).add(c);
     pos.setXYZ(i, p.x, p.y, p.z);
   }
   g.computeVertexNormals();
   return g;
 }
 
+// dug soil: top-down UVs (the dome's own UVs smeared the soil's grain into a woven band), damp
+// turned earth in the middle drying to crumbs at the rim, and a scatter of clods
 function mound(radius, height, seed) {
-  const g = new THREE.SphereGeometry(1, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  const r = rng(seed + 31);
+  const g = new THREE.SphereGeometry(1, 28, 8, 0, Math.PI * 2, 0, Math.PI / 2);
   g.scale(radius, height, radius);
-  const pos = g.attributes.position;
+  const pos = g.attributes.position, uv = g.attributes.uv;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const n = fbm(x * 0.4 + 0.5, z * 0.4 + 0.5, 4, 3, seed);
     pos.setY(i, pos.getY(i) * (0.7 + n * 0.6));
+    uv.setXY(i, x / 0.7, z / 0.7);
   }
   g.computeVertexNormals();
-  const m = new THREE.Mesh(g, mats().soil);
-  m.receiveShadow = true;
-  return m;
+  colorize(g, (v, c) => {
+    const d = Math.min(1, Math.hypot(v.x, v.z) / radius);
+    const n = fbm(v.x * 1.3 + 0.5, v.z * 1.3 + 0.5, 4, 3, seed + 7);
+    const k = Math.min(0.85, 0.4 + n * 0.28 + d * d * 0.28);
+    c.setRGB(k * 0.9, k * 0.86, k * 0.8);
+  });
+  const clods = [];
+  for (let i = 0; i < 16; i++) {
+    const a = r() * Math.PI * 2, d = (0.3 + r() * 0.75) * radius, sz = (0.022 + r() * 0.03) * (radius / 0.6);
+    const cg = new THREE.IcosahedronGeometry(1, 0);
+    cg.scale(sz * (0.8 + r() * 0.5), sz * (0.45 + r() * 0.3), sz * (0.8 + r() * 0.5));
+    cg.rotateY(r() * 3);
+    cg.translate(Math.sin(a) * d, height * Math.sqrt(Math.max(0, 1 - (d / radius) ** 2)) * 0.8, Math.cos(a) * d);
+    clods.push(cg);
+  }
+  const cm = mergeGeometries(clods);
+  colorize(cm, (v, c) => { const k = 0.4 + fbm(v.x * 9 + 0.5, v.z * 9 + 0.5, 4, 2, seed) * 0.3; c.setRGB(k * 0.9, k * 0.85, k * 0.78); });
+  const grp = new THREE.Group();
+  const m = new THREE.Mesh(g, mats().soil), cl = new THREE.Mesh(cm, mats().soil);
+  m.receiveShadow = cl.receiveShadow = true;
+  grp.add(m, cl);
+  return grp;
 }
 
 function shadowed(o) {
@@ -131,7 +161,20 @@ function shadowed(o) {
   return o;
 }
 
-const leafPlane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+// leaves with a little shape: cupped across the midrib and sagging at the tip (+z is the leaf's face)
+function bentLeaf(cup, droop, sx = 3, sy = 5) {
+  const g = new THREE.PlaneGeometry(1, 1, sx, sy).translate(0, 0.5, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    p.setZ(i, cup * x * x * 4 * (0.4 + y * 0.6) - droop * y * y);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const leafPlane = bentLeaf(0.07, 0.16);        // face up: edges lift, the tip sags
+const leafRosette = bentLeaf(-0.08, -0.24);    // a ground leaf tipped outward (face down): it arches over to the soil
+const leafSmall = bentLeaf(0.06, 0.1, 1, 2);   // tiny cards (hedge fuzz): cheap
 
 function colorize(g, fn) {
   const pos = g.attributes.position;
@@ -144,6 +187,25 @@ function colorize(g, fn) {
     col.set([c.r, c.g, c.b], i * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+// a burr: a ridged seed pod with a dozen hooked spines (the mortar's ammunition; the pods in
+// flight use it too)
+export function burrGeometry(radius = 0.17) {
+  const g = new THREE.IcosahedronGeometry(radius, 2);
+  const p = g.attributes.position, v = new THREE.Vector3(), d = new THREE.Vector3();
+  const phi = (1 + Math.sqrt(5)) / 2, tips = [];
+  for (const a of [-1, 1]) for (const b of [-phi, phi]) tips.push(new THREE.Vector3(0, a, b).normalize(), new THREE.Vector3(a, b, 0).normalize(), new THREE.Vector3(b, 0, a).normalize());
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    d.copy(v).normalize();
+    const ridge = 1 + Math.sin(Math.atan2(v.x, v.z) * 8) * 0.06;
+    const spike = tips.some(t => t.dot(d) > 0.999) ? 1.6 : 1;
+    v.multiplyScalar(ridge * spike); v.y *= 1.2;
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
   return g;
 }
 
@@ -233,13 +295,13 @@ function bramble(seed) {
     canes.push({ pivot, yaw, base: pivot.rotation.clone(), sp: spring(), sy: spring(), delay: 0, active: 0, aim: 0, phase: r() * 6, natural, reach: 1 });
   }
   // a burl of old cane at the front of the mound: the brawler's face
-  const burl = knot(0.19, 0.16, 0.13, seed + 5, M.cane);
+  const burl = knot(0.19, 0.16, 0.13, seed + 5, M.burl);
   burl.position.set(0, 0.3, 0.42);
   root.add(burl);
   shadowed(root);
   const face = attachFace('bramble', root, {
     at: [0, 0.31, 0.54], tilt: -0.2, eyeR: 0.042, gap: 0.115, eyeY: 0.03, eyeZ: 0,
-    mouthY: -0.072, mouthZ: -0.01, mouthW: 0.065, teeth: 'thorns', brow: 'thorn', lidMat: M.cane, seed,
+    mouthY: -0.072, mouthZ: -0.01, mouthW: 0.065, teeth: 'thorns', brow: 'thorn', lidMat: M.burl, seed,
   });
   let t = 0;
   return {
@@ -285,18 +347,36 @@ function hedge(seed) {
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
     // rounded box: pull toward an inner box
-    const inner = new THREE.Vector3(Math.max(-0.32, Math.min(0.32, v.x)), Math.max(-0.3, Math.min(0.3, v.y)), Math.max(-0.3, Math.min(0.3, v.z)));
+    const inner = new THREE.Vector3(Math.max(-0.25, Math.min(0.25, v.x)), Math.max(-0.23, Math.min(0.23, v.y)), Math.max(-0.23, Math.min(0.23, v.z)));
     const d = v.clone().sub(inner);
     const len = d.length() || 1;
-    v.copy(inner).addScaledVector(d, 0.2 / len);
+    v.copy(inner).addScaledVector(d, 0.27 / len);
+    const face = v.z > 0.2 ? Math.exp(-((v.x / 0.25) ** 2 + ((v.y - 0.03) / 0.22) ** 2)) : 0;
     v.x *= W * 1.9; v.y *= H * 2; v.z *= D * 2;
     const n = fbm(v.x * 0.35 + 0.5, v.y * 0.35 + v.z * 0.2 + 0.5, 4, 4, seed);
-    v.multiplyScalar(0.92 + n * 0.14);
+    v.multiplyScalar(1 + (n - 0.5) * 0.24 * (1 - 0.75 * face));
+    // it swells a little toward the top, the base is undercut where the foliage thins to bare
+    // stems, and the crown has grown out in soft lumps since anyone last clipped it
+    const ty = Math.max(0, Math.min(1, (v.y + H) / (2 * H)));
+    const flare = 0.93 + 0.12 * ty - 0.16 * Math.max(0, 1 - ty / 0.16) ** 2;
+    v.x *= flare; v.z *= flare;
+    v.y += THREE.MathUtils.smoothstep(ty, 0.55, 0.95) * (fbm(v.x * 0.3 + 0.31, v.z * 0.3 + 0.17, 3, 3, seed + 11) - 0.45) * 0.8;
     v.y += H;
     pos.setXYZ(i, v.x * 0.5, v.y * 0.5 + 0.02, v.z * 0.5);
   }
   g.computeVertexNormals();
-  const body = new THREE.Mesh(g, M.hedge);
+  weldNormals(g);   // the box's six faces are separate grids: weld them so the edges shade round
+  // thin, shaded growth low down; sunlit new growth on the crown; a patch that has died back
+  colorize(g, (p, c) => {
+    const ty = Math.min(1.1, (p.y - 0.02) / (H + 0.05));
+    const n = fbm(p.x * 0.2 + 0.23, p.y * 0.2 + p.z * 0.15 + 0.11, 4, 3, seed + 13);
+    const shade = 0.55 + Math.min(1, ty) * 0.45;
+    const fresh = THREE.MathUtils.smoothstep(ty, 0.82, 1.05);
+    c.setRGB(shade * (1 + fresh * 0.16), shade * (1 + fresh * 0.2), shade * (1 - fresh * 0.12));
+    const dead = THREE.MathUtils.smoothstep(n, 0.62, 0.7) * 0.75;
+    c.r += (0.92 - c.r) * dead; c.g += (0.66 - c.g) * dead; c.b += (0.38 - c.b) * dead;
+  });
+  const body = new THREE.Mesh(g, M.hedgeBody);
   root.add(body);
   // fuzzy outer leaves
   const cards = [];
@@ -305,13 +385,40 @@ function hedge(seed) {
     v.fromBufferAttribute(pos, i3);
     const s = 0.07 + r() * 0.05;
     if (v.z > 0.3 && Math.abs(v.x) < 0.46 && v.y > 0.28 && v.y < 1.0) continue;   // keep the face clear
-    cards.push(leafPlane.clone().applyMatrix4(new THREE.Matrix4().compose(v.clone().multiplyScalar(1.03), new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6, r() * 6, r() * 6)), new THREE.Vector3(s, s, s))));
+    cards.push(leafSmall.clone().applyMatrix4(new THREE.Matrix4().compose(v.clone().multiplyScalar(1.03), new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6, r() * 6, r() * 6)), new THREE.Vector3(s, s, s))));
+  }
+  // stray shoots: a season's growth poking out of the crown and upper sides
+  const twigs = [];
+  {
+    const P = new THREE.Vector3(), N = new THREE.Vector3(), nrm = g.attributes.normal;
+    for (let i = 0, tries = 0; i < 40 && tries < 900; tries++) {
+      const k = Math.floor(r() * pos.count);
+      P.fromBufferAttribute(pos, k);
+      N.fromBufferAttribute(nrm, k);
+      if (P.y < 0.4) continue;
+      if (P.z > 0.2 && Math.abs(P.x) < 0.52 && P.y < 1.08) continue;   // keep the face clear
+      i++;
+      const len = 0.12 + r() * 0.24;
+      const dir = N.clone().multiplyScalar(0.7).add(new THREE.Vector3((r() - 0.5) * 0.6, 0.45 + r() * 0.45, (r() - 0.5) * 0.6)).normalize();
+      const curve = new THREE.CatmullRomCurve3([
+        P.clone().addScaledVector(N, -0.04), P.clone().addScaledVector(dir, len * 0.55),
+        P.clone().addScaledVector(dir, len).add(new THREE.Vector3(0, -len * 0.2 * r(), 0)),
+      ]);
+      twigs.push(taperedTube(curve, 4, 0.006, 4, 0.7));
+      for (let l = 0; l < 4; l++) {
+        const s = 0.045 + r() * 0.03;
+        cards.push(leafSmall.clone().applyMatrix4(new THREE.Matrix4().compose(curve.getPointAt(0.4 + l * 0.18), new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6, r() * 6, r() * 6)), new THREE.Vector3(s, s, s))));
+      }
+    }
   }
   const fuzz = new THREE.Mesh(mergeGeometries(cards), M.boxLeaf);
+  fuzz.add(new THREE.Mesh(mergeGeometries(twigs), M.wood));
   root.add(fuzz);
-  for (let i = 0; i < 4; i++) {
-    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.25, 6), M.wood);
-    st.position.set((i - 1.5) * 0.35, 0.1, (r() - 0.5) * 0.3);
+  // bare old stems show under the undercut
+  for (let i = 0; i < 7; i++) {
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.034, 0.3, 6), M.wood);
+    st.position.set((r() - 0.5) * 1.3, 0.12, (r() - 0.5) * 0.55);
+    st.rotation.set((r() - 0.5) * 0.4, 0, (r() - 0.5) * 0.4);
     root.add(st);
   }
   shadowed(root);
@@ -348,41 +455,69 @@ function burrpod(seed) {
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + r() * 0.4;
     const s = 0.55 + r() * 0.2;
-    leaves.push(leafPlane.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.sin(a) * 0.1, 0.08, Math.cos(a) * 0.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(1.05 + r() * 0.3, a, 0, 'YXZ')), new THREE.Vector3(s, s, s))));
+    leaves.push(leafRosette.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.sin(a) * 0.1, 0.08, Math.cos(a) * 0.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(1.0 + r() * 0.3, a, 0, 'YXZ')), new THREE.Vector3(s, s, s))));
   }
   root.add(new THREE.Mesh(mergeGeometries(leaves), M.squashLeaf));
   // the stalk is a pivot so the head can recoil
   const arm = new THREE.Group();
   arm.position.set(0, 0.05, -0.05);
   const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0.45, -0.05), new THREE.Vector3(0, 0.85, 0.05), new THREE.Vector3(0, 1.05, 0.22)]);
-  const stalk = colorize(taperedTube(curve, 20, 0.065, 9, 0.35), (v, c) => c.setRGB(0.24 + v.y * 0.05, 0.3 + fbm(v.y * 2 + 0.3, 0.5, 4, 2, 9) * 0.1, 0.12));
+  const stalk = colorize(taperedTube(curve, 20, 0.065, 12, 0.35, 1, 6), (v, c) => c.setRGB(0.2 + v.y * 0.05, 0.27 + fbm(v.y * 2 + 0.3, 0.5, 4, 2, 9) * 0.1, 0.1));
   arm.add(new THREE.Mesh(stalk, M.stalk));
+  // a squash tendril coiling off the stalk
+  {
+    const b = curve.getPointAt(0.42), pts = [];
+    for (let k = 0; k <= 28; k++) {
+      const t = k / 28, a = t * Math.PI * 7, rr = 0.045 * Math.min(1, t * 2.5) * (1 - t * 0.5);
+      pts.push(new THREE.Vector3(b.x + 0.04 + t * 0.2 + Math.cos(a) * rr, b.y + 0.03 + t * 0.06 + Math.sin(a) * rr, b.z + 0.02 + Math.sin(a + 1) * rr * 0.7));
+    }
+    arm.add(new THREE.Mesh(taperedTube(new THREE.CatmullRomCurve3(pts), 56, 0.007, 4, 0.6), M.hogSkin));
+  }
   // warty, ribbed gourd
   const head = new THREE.Group();
   head.position.copy(curve.getPointAt(1));
   const gg = new THREE.SphereGeometry(0.27, 32, 24);
   const gp = gg.attributes.position;
   const vv = new THREE.Vector3();
+  const wartK = new Float32Array(gp.count);
   for (let i = 0; i < gp.count; i++) {
     vv.fromBufferAttribute(gp, i);
     const ang = Math.atan2(vv.x, vv.z);
     const rib = Math.abs(Math.sin(ang * 5)) * 0.035;
     const wart = Math.max(0, fbm(vv.x * 2 + 0.5, vv.y * 2 + vv.z + 0.5, 6, 2, seed) - 0.62) * 0.25;
+    wartK[i] = wart;
     const len = vv.length();
     vv.multiplyScalar((len - rib + wart) / len);
     vv.y *= 1.25;
     gp.setXYZ(i, vv.x, vv.y, vv.z);
   }
   gg.computeVertexNormals();
+  // dark bottle green, pale broken stripes down the ridges, tan warts (a pale yellow gourd on a
+  // stalk read as a sunflower from the board)
+  {
+    const pale = new THREE.Color(0.42, 0.46, 0.28), wartC = new THREE.Color(0.5, 0.45, 0.3);
+    let wi = 0;
+    colorize(gg, (v, c) => {
+      const n = fbm(v.x * 3 + 0.5, v.y * 3 + 0.5, 4, 4, seed + 3);
+      const ridge = Math.pow(1 - Math.abs(Math.sin(Math.atan2(v.x, v.z) * 5)), 3);
+      const fleck = fbm(v.x * 9 + 0.5, v.y * 9 + 0.5, 4, 3, seed + 4);
+      c.setRGB(0.15 + n * 0.08, 0.23 + n * 0.08, 0.09 + n * 0.03);
+      c.lerp(pale, Math.min(1, ridge * (0.25 + fleck * 0.7) + Math.max(0, fleck - 0.66) * 1.6) * 0.65);
+      c.lerp(wartC, Math.min(1, wartK[wi++] * 18));
+    });
+  }
   gg.rotateX(0.9);
-  colorize(gg, (v, c) => {
-    const n = fbm(v.x * 3 + 0.5, v.y * 3 + 0.5, 4, 4, seed + 3);
-    const stripe = Math.abs(Math.sin(Math.atan2(v.x, v.z) * 5));
-    c.setRGB(0.32 + n * 0.25 + stripe * 0.08, 0.38 + n * 0.18 + stripe * 0.1, 0.12 + n * 0.05);
-  });
   const gourd = new THREE.Mesh(gg, M.gourd);
   gourd.position.set(0, 0.12, 0.1);
   head.add(gourd);
+  // burrs ripening on the crown: what it lobs
+  {
+    const B = burrGeometry(0.17), burrs = [];
+    for (const [x, y, z, s] of [[0, 0.37, -0.07, 0.48], [0.12, 0.33, -0.04, 0.4], [-0.12, 0.34, -0.05, 0.43], [0.04, 0.3, -0.17, 0.36]]) {
+      burrs.push(B.clone().rotateY(x * 20).scale(s, s, s).translate(x, y, z));
+    }
+    head.add(new THREE.Mesh(mergeGeometries(burrs), M.burr));
+  }
   arm.add(head);
   root.add(arm);
   shadowed(root);
@@ -441,7 +576,7 @@ function strangle(seed) {
   const lv = [];
   for (let i = 0; i < 14; i++) {
     const a = r() * Math.PI * 2, d = 0.1 + r() * 0.5, s = 0.16 + r() * 0.1;
-    lv.push(leafPlane.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.sin(a) * d, 0.14, Math.cos(a) * d), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.9 + r() * 0.5, a, 0, 'YXZ')), new THREE.Vector3(s, s, s))));
+    lv.push(leafRosette.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.sin(a) * d, 0.14, Math.cos(a) * d), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.9 + r() * 0.5, a, 0, 'YXZ')), new THREE.Vector3(s, s, s))));
   }
   root.add(new THREE.Mesh(mergeGeometries(lv), M.squashLeaf));
   // erupting tendrils: coil up around a target, then sink
@@ -505,7 +640,7 @@ function hogweed(seed) {
   const lv = [];
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2 + r() * 0.5, s = 0.75 + r() * 0.3;
-    lv.push(leafPlane.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.sin(a) * 0.08, 0.06, Math.cos(a) * 0.08), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.75 + r() * 0.3, a, 0, 'YXZ')), new THREE.Vector3(s, s * 1.2, s))));
+    lv.push(leafRosette.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(Math.sin(a) * 0.08, 0.06, Math.cos(a) * 0.08), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.75 + r() * 0.3, a, 0, 'YXZ')), new THREE.Vector3(s, s * 1.2, s))));
   }
   root.add(new THREE.Mesh(mergeGeometries(lv), M.hogLeaf));
   const stem = new THREE.Group();

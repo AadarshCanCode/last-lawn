@@ -2,7 +2,7 @@
 // door damage, blood pools — and turns sim events into animation, particles and sound.
 import * as THREE from 'three';
 import { createZombie } from './zombieModel.js';
-import { createPlant } from './plantModels.js';
+import { createPlant, burrGeometry } from './plantModels.js';
 import { TILE, colX, tileCenter, houseOfCol, houseCenterX } from '../game/layout.js';
 import { ZOMBIES } from '../game/config.js';
 import { groundY, LAWN_Y } from '../world/street.js';
@@ -32,17 +32,7 @@ export function createActorView(scene, world, { particles, audio, cameras }) {
   const later = (sec, fn) => timers.push({ at: clock + sec, fn });
 
   // ---- shared resources ----
-  const podGeo = new THREE.IcosahedronGeometry(0.17, 2);
-  {
-    const p = podGeo.attributes.position, v = new THREE.Vector3();
-    for (let i = 0; i < p.count; i++) {
-      v.fromBufferAttribute(p, i);
-      const ridge = 1 + Math.sin(Math.atan2(v.x, v.z) * 8) * 0.06;
-      v.multiplyScalar(ridge); v.y *= 1.2;
-      p.setXYZ(i, v.x, v.y, v.z);
-    }
-    podGeo.computeVertexNormals();
-  }
+  const podGeo = burrGeometry(0.17);   // the same burr that ripens on the burrpod's crown
   const podMat = new THREE.MeshStandardMaterial({ color: '#5d5a2c', roughness: 0.55 });
   const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const poolTex = softSprite('soft');
