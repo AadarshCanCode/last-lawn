@@ -187,7 +187,7 @@ export function introShots(api) {
         });
         const face = resident.faceWorld(tmp2);
         const k = 1 - sm(0, 4.6, t) * 0.18;   // a slow push in
-        const cam = tmp.set(face.x + 0.2 * k, face.y + 0.05, face.z - 0.5 * k);
+        const cam = tmp.set(face.x - 0.24 * k, face.y + 0.04, face.z - 0.52 * k);   // the shoulder away from the lamp
         const far = stalker.headWorld(tmp3).setY(1.25);
         api.aim(cam, far, 30);
         // rack focus: their head, then (as they see it) the thing on the lawn
