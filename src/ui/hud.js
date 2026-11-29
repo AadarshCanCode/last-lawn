@@ -4,6 +4,14 @@ import { PLANTS, LEVELS } from '../game/config.js';
 const CARD_KEYS = ['Q', 'W', 'E', 'R', 'T'];
 const HOUSES = ['No. 12', 'No. 14', 'No. 16'];
 const starStr = n => [0, 1, 2].map(i => `<span class="${i < n ? 'on' : ''}">★</span>`).join('');
+// a garden spade: T-grip, ash shaft, steel blade
+const SHOVEL_SVG = `<svg viewBox="0 0 64 64" aria-hidden="true">
+  <path d="M23 7h18" stroke="#8a6a48" stroke-width="5" stroke-linecap="round"/>
+  <path d="M32 8v27" stroke="#9b7a55" stroke-width="5" stroke-linecap="round"/>
+  <path d="M29 33h6v4h-6z" fill="#6d7378"/>
+  <path d="M21 37h22l-1.5 13c-1 6-6 9-9.5 10-3.5-1-8.5-4-9.5-10z" fill="#a9b0b5" stroke="#5d6368" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M26 40v9c0 2 1 4 3 5" stroke="#e6ecef" stroke-width="2" stroke-linecap="round" fill="none" opacity="0.7"/>
+</svg>`;
 
 export function createHud(h) {
   const ui = document.getElementById('ui');
@@ -37,9 +45,10 @@ export function createHud(h) {
     <div class="hud-tl">
       <div class="lv"></div><div class="nm"></div>
       <div class="st"><span class="st-text"></span></div>
+      <div class="wavebar"></div>
       <div class="doors">${HOUSES.map((n, i) => `<div class="door" data-h="${i}"><div class="lab"><span>${n}</span><span class="pc">100%</span></div><div class="bar"><i style="width:100%"></i></div></div>`).join('')}</div>
     </div>
-    <div class="hud-tr"><div class="budget"><small>$</small><span class="bv">0</span></div><div class="budget-label">Budget · no refunds</div><div class="budget-label par"></div></div>
+    <div class="hud-tr"><div class="budget"><small>$</small><span class="bv">0</span></div><div class="budget-label pay">Budget</div><div class="budget-label par"></div></div>
     <div class="cams">
       <button class="cam hit" data-cam="1"><kbd>1</kbd>Tactical</button>
       <button class="cam hit" data-cam="2"><kbd>2</kbd>Street</button>
@@ -47,12 +56,12 @@ export function createHud(h) {
     </div>
     <div class="cards"></div>
     <div class="actions">
-      <button class="go hit" data-a="go">Start the night</button>
+      <button class="go hit" data-a="go">Call the first wave</button>
       <div class="small-actions">
         <button class="pill hit" data-a="pause">Pause</button>
       </div>
     </div>
-    <div class="hint">Pick a plant, then a lawn tile.<br><kbd>Right-click</kbd> or <kbd>Esc</kbd> cancels · <kbd>Enter</kbd> next wave</div>
+    <div class="hint">Drag a plant onto a lawn tile, or pick one and click.<br><kbd>S</kbd> shovel digs one up for a refund<br><kbd>Right-click</kbd> or <kbd>Esc</kbd> cancels · <kbd>Enter</kbd> calls the wave</div>
     <div class="toast"><div class="big"></div><div class="sub"></div></div>
   </section>
 
@@ -93,12 +102,17 @@ export function createHud(h) {
     const b = e.target.closest('[data-a],[data-cam],[data-card],[data-lvl]');
     if (!b) return;
     if (b.dataset.cam) return h.cam?.(+b.dataset.cam);
-    if (b.dataset.card) return h.card?.(b.dataset.card);
+    if (b.dataset.card) return;           // cards are pressed, dragged and dropped: see pointerdown
     if (b.dataset.lvl !== undefined) { if (!b.classList.contains('locked')) h.pickLevel?.(+b.dataset.lvl); return; }
     h[b.dataset.a]?.();
   });
-  // keep clicks on HUD controls from reaching the canvas
-  ui.addEventListener('pointerdown', e => { if (e.target.closest('.hit')) e.stopPropagation(); });
+  // keep clicks on HUD controls from reaching the canvas; a card press may start a drag
+  ui.addEventListener('pointerdown', e => {
+    const hit = e.target.closest('.hit');
+    if (!hit) return;
+    e.stopPropagation();
+    if (hit.dataset.card && e.button === 0) { e.preventDefault(); h.grab?.(hit.dataset.card, e.clientX, e.clientY); }
+  });
 
   function show(...names) {
     for (const [k, el] of Object.entries(screens)) el.classList.toggle('on', names.includes(k));
@@ -112,7 +126,7 @@ export function createHud(h) {
         <div class="n">Evening ${i + 1}</div>
         <div class="name">${l.name}</div>
         <div class="blurb">${locked ? 'Hold the previous evening to unlock.' : l.blurb}</div>
-        <div class="meta"><span>$${l.budget}${l.par ? ` · 3★ at $${l.par.three}` : ''}</span><span class="stars">${starStr(p.stars[i] || 0)}</span></div>
+        <div class="meta"><span>$${l.budget} + $${l.pay ?? 0} a wave${l.par ? ` · 3★ at $${l.par.three}` : ''}</span><span class="stars">${starStr(p.stars[i] || 0)}</span></div>
       </button>`;
     }).join('');
   }
@@ -121,27 +135,44 @@ export function createHud(h) {
   function setLevel(level, index, icons) {
     $('.hud-tl .lv').textContent = `Evening ${index + 1} of ${LEVELS.length}`;
     $('.hud-tl .nm').textContent = level.name;
+    $('.budget-label.pay').textContent = level.pay ? `Budget · +$${level.pay} each wave held` : 'Budget';
     $('.budget-label.par').textContent = level.par ? `3★ spend ≤ $${level.par.three} · 2★ ≤ $${level.par.two}` : '';
     $('.cards').innerHTML = level.plants.map((t, i) => {
       const d = PLANTS[t];
       return `<button class="card hit" data-card="${t}">
         <kbd>${CARD_KEYS[i]}</kbd>
-        <img src="${icons[t] || ''}" alt="">
+        <img src="${icons[t] || ''}" alt="" draggable="false">
         <div class="cn">${d.name}</div><div class="cc">$${d.cost}</div>
         <div class="tip"><b>${d.name} · $${d.cost}</b>${d.desc}<br><span style="color:var(--faint)">Toughness ${d.hp}</span></div>
       </button>`;
-    }).join('');
+    }).join('') + `<button class="card shovel hit" data-card="shovel">
+        <kbd>S</kbd>
+        <div class="ico">${SHOVEL_SVG}</div>
+        <div class="cn">Shovel</div><div class="cc">refund</div>
+        <div class="tip"><b>Shovel</b>Dig a plant up and get money back: all of it before the first wave, half once the night has started.</div>
+      </button>`;
     cardEls = $$('.card');
+    $('.wavebar').innerHTML = level.waves.map(w => `<i class="${w.huge ? 'huge' : ''}"></i>`).join('');
+    pipEls = $$('.wavebar i');
+    lastWave = null;
   }
 
-  let lastBudget = null;
-  function update(state, { selected = null } = {}) {
+  let lastBudget = null, pipEls = [], lastWave = null;
+  function update(state, { selected = null, refund = null } = {}) {
     const bv = $('.bv');
-    if (state.budget !== lastBudget) { bv.textContent = Math.floor(state.budget); lastBudget = state.budget; }
+    if (state.budget !== lastBudget) {
+      if (lastBudget !== null && state.budget > lastBudget) { const b = $('.budget'); b.classList.remove('gain'); void b.offsetWidth; b.classList.add('gain'); }
+      bv.textContent = Math.floor(state.budget); lastBudget = state.budget;
+    }
     for (const el of cardEls) {
       const t = el.dataset.card;
       el.classList.toggle('sel', t === selected);
+      if (t === 'shovel') { el.querySelector('.cc').textContent = refund != null ? `+$${refund}` : 'refund'; continue; }
       el.classList.toggle('poor', state.budget < PLANTS[t].cost);
+    }
+    if (state.waveIndex !== lastWave) {
+      lastWave = state.waveIndex;
+      pipEls.forEach((el, i) => { el.classList.toggle('done', i < state.waveIndex); el.classList.toggle('now', i === state.waveIndex); });
     }
     $$('.door').forEach((el, i) => {
       const k = state.doors[i] / 400;
@@ -154,11 +185,12 @@ export function createHud(h) {
     const go = $('[data-a="go"]');
     let text = '';
     if (state.phase === 'prep') {
-      text = 'Plant before they reach the street.';
-      go.hidden = false; go.textContent = 'Start the night';
+      text = `Plant now · the first of them in ${Math.ceil(state.prepLeft)}s`;
+      go.hidden = false; go.textContent = 'Call the first wave';
     } else if (state.phase === 'wave') {
       const left = state.spawnsLeft + state.zombies.filter(z => z.phase !== 'dead').length;
-      text = `Wave ${state.waveIndex + 1} of ${state.waveCount} · ${left} still coming`;
+      const huge = state.level.waves[state.waveIndex]?.huge;
+      text = `${huge ? 'Huge wave' : 'Wave'} ${state.waveIndex + 1} of ${state.waveCount} · ${left} still coming`;
       go.hidden = true;
     } else if (state.phase === 'breather') {
       text = `Wave ${state.waveIndex + 1} held · next in ${Math.ceil(state.breatherLeft)}s`;
@@ -199,13 +231,13 @@ export function createHud(h) {
     b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash');
   }
 
-  function result({ won, stars, budget, startBudget, par, house, hasNext }) {
-    const spent = Math.round(startBudget - budget);
+  function result({ won, stars, spent, total, par, house, hasNext }) {
+    spent = Math.round(spent);
     $('.rk').textContent = won ? 'The street is quiet' : 'The door gave way';
     $('.rt').textContent = won ? 'Alder Street holds' : `${HOUSES[house] ?? 'A house'} has fallen`;
     $('.rs').innerHTML = won ? starStr(stars) : '';
-    $('.rl1').textContent = won ? `Spent $${spent} of $${startBudget}` : 'Every door has to hold until the last wave is down.';
-    $('.rl2').textContent = won ? (stars < 3 ? (par ? `Spend $${par.three} or less for three stars${stars < 2 ? `, $${par.two} for two` : ''}.` : 'Spend less to earn more stars.') : 'Not a dollar wasted.') : 'Try hedges to buy time, and keep brambles close to the walk.';
+    $('.rl1').textContent = won ? `Spent $${spent} of the $${total} the evening paid` : 'Every door has to hold until the last wave is down.';
+    $('.rl2').textContent = won ? (stars < 3 ? (par ? `Spend $${par.three} or less for three stars${stars < 2 ? `, $${par.two} for two` : ''}.` : 'Spend less to earn more stars.') : 'Not a dollar wasted.') : 'Put a burrpod in every column they walk, and a hedge where the whips can reach.';
     const row = $('.result .row');
     row.innerHTML = won
       ? `${hasNext ? '<button class="primary hit" data-a="next">Next evening</button>' : ''}<button class="hit" data-a="retry">Replay</button><button class="hit" data-a="quit">Evenings</button>`

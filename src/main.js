@@ -6,11 +6,11 @@ import { createParticles } from './fx/particles.js';
 import { createAudio } from './fx/audio.js';
 import { createGameCameras } from './camera/gameCameras.js';
 import { createActorView } from './actors/actorView.js';
-import { createZombie, prebuildZombies, ZOMBIE_VARIANTS } from './actors/zombieModel.js';
+import { createZombie, createResident, prebuildZombies, ZOMBIE_VARIANTS } from './actors/zombieModel.js';
 import { createGhost, createPlant, renderPlantIcon } from './actors/plantModels.js';
 import { createHud } from './ui/hud.js';
 import { createCinematics } from './camera/cinematic.js';
-import { createSim, stars as starsOf } from './game/sim.js';
+import { createSim, stars as starsOf, totalFunds } from './game/sim.js';
 import { LEVELS, PLANTS, BREATHER } from './game/config.js';
 import { TILE, ROWS, LOT_W, lotStart, worldToTile, tileCenter } from './game/layout.js';
 import { loadProgress, saveResult, markIntroSeen } from './game/save.js';
@@ -69,6 +69,7 @@ async function boot() {
     sound() { prefs.sound = !prefs.sound; savePrefs(); audio.setMuted(!prefs.sound); hud.setSound(prefs.sound); click(); },
     cam(n) { setCam(n); },
     card(t) { selectCard(t); },
+    grab(t, x, y) { grab(t, x, y); },
     go() { goWave(); },
     pause() { setPaused(true); },
     resume() { setPaused(false); },
@@ -144,15 +145,24 @@ async function boot() {
 
   function updatePlacement(dt) {
     const placing = G.mode === 'play' && !G.paused && G.selected;
+    const digging = placing && G.selected === 'shovel';
     document.body.classList.toggle('placing', !!placing);
     grid.visible = !!placing;
     hoverTile = placing ? pickTile() : null;
-    if (ghost && (!placing || ghost.type !== G.selected)) { ghost.g.root.visible = false; ghost = null; }
+    G.refund = null;
+    if (ghost && (!placing || digging || ghost.type !== G.selected)) { ghost.g.root.visible = false; ghost = null; }
     if (!placing || !hoverTile) { marker.visible = false; if (ghost) ghost.g.root.visible = false; return; }
     const c = tileCenter(hoverTile.col, hoverTile.row);
-    const ok = G.sim.canPlace(G.selected, hoverTile.col, hoverTile.row).ok;
     marker.visible = true;
     marker.position.set(c.x, LAWN_Y + 0.03, c.z);
+    if (digging) {
+      // the shovel: amber over a plant (the card shows what it would give back), grey elsewhere
+      const p = G.sim.plantAt(hoverTile.col, hoverTile.row);
+      marker.material.color.set(p ? '#e6a24a' : '#7d7a72');
+      if (p) G.refund = G.sim.refundFor(p.type);
+      return;
+    }
+    const ok = G.sim.canPlace(G.selected, hoverTile.col, hoverTile.row).ok;
     marker.material.color.set(ok ? '#b4e08a' : '#e0675a');
     if (!ghost) {
       const t = G.selected;
@@ -165,14 +175,26 @@ async function boot() {
     ghost.g.update(dt);
   }
 
+  function tryDig(tile, shift) {
+    const p = G.sim.plantAt(tile.col, tile.row);
+    if (!p) { audio.play('deny'); return; }
+    const name = PLANTS[p.type].name;
+    const refund = G.sim.dig(tile.col, tile.row);
+    const c = tileCenter(tile.col, tile.row);
+    audio.play('dig', { at: new THREE.Vector3(c.x, LAWN_Y, c.z) });
+    hud.toast(`+$${refund}`, `${name} dug up`, 1300);
+    if (!shift) G.selected = null;
+  }
+
   function tryPlace(shift) {
     const tile = pickTile();
     if (!tile || !G.selected) return;
+    if (G.selected === 'shovel') return tryDig(tile, shift);
     const res = G.sim.canPlace(G.selected, tile.col, tile.row);
     if (!res.ok) {
       audio.play('deny');
-      if (res.reason === 'budget') { hud.flashBudget(); hud.toast('Not enough budget', `${PLANTS[G.selected].name} costs $${PLANTS[G.selected].cost}`, 1600); }
-      else if (res.reason === 'occupied') hud.toast('Already planted', 'One plant per tile', 1300);
+      if (res.reason === 'budget') { hud.flashBudget(); hud.toast('Not enough budget', `${PLANTS[G.selected].name} costs $${PLANTS[G.selected].cost}. Hold a wave to earn more.`, 1800); }
+      else if (res.reason === 'occupied') hud.toast('Already planted', 'One plant per tile. The shovel digs one up.', 1500);
       return;
     }
     G.sim.place(G.selected, tile.col, tile.row);
@@ -181,11 +203,42 @@ async function boot() {
   }
 
   function selectCard(t) {
-    if (G.mode !== 'play' || G.paused || !G.sim || !G.sim.state.level.plants.includes(t)) return;
+    if (G.mode !== 'play' || G.paused || !G.sim) return;
+    if (t !== 'shovel' && !G.sim.state.level.plants.includes(t)) return;
     G.selected = G.selected === t ? null : t;
-    if (G.selected && G.sim.state.budget < PLANTS[t].cost) { hud.flashBudget(); audio.play('deny'); }
+    if (G.selected && t !== 'shovel' && G.sim.state.budget < PLANTS[t].cost) { hud.flashBudget(); audio.play('deny'); }
     else click();
   }
+
+  // drag and drop: press a card, drag it onto the lawn, let go. A press without a drag
+  // just selects the card for click-to-plant (pressing a selected card again drops it).
+  let drag = null;
+  function grab(t, x, y) {
+    if (G.mode !== 'play' || G.paused || !G.sim) return;
+    if (t !== 'shovel' && !G.sim.state.level.plants.includes(t)) return;
+    const was = G.selected === t;
+    if (!was) selectCard(t);
+    drag = { t, x0: x, y0: y, moved: false, was };
+  }
+  window.addEventListener('pointermove', e => {
+    if (!drag) return;
+    pointer = { x: e.clientX, y: e.clientY };
+    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 10) { drag.moved = true; document.body.classList.add('dragging'); }
+  });
+  window.addEventListener('pointerup', e => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    document.body.classList.remove('dragging');
+    if (G.mode !== 'play' || G.paused) return;
+    if (d.moved) {
+      pointer = { x: e.clientX, y: e.clientY };
+      const overHud = document.elementFromPoint(e.clientX, e.clientY)?.closest('#ui .hit');
+      if (!overHud && G.selected === d.t) tryPlace(false);
+      G.selected = null;
+    } else if (d.was) { G.selected = null; audio.play('click', { freq: 700 }); }
+  });
+  window.addEventListener('pointercancel', () => { drag = null; document.body.classList.remove('dragging'); });
 
   function setCam(n) {
     if (G.mode !== 'play' && G.mode !== 'ending') return;
@@ -278,11 +331,15 @@ async function boot() {
     for (const e of events) {
       if (e.t === 'wave') {
         const lastWave = e.index === G.sim.state.waveCount - 1;
-        hud.toast(`Wave ${e.index + 1}`, lastWave ? 'The last of them' : 'Coming down the off-ramp', 2600);
-        audio.play('sting', { vol: lastWave ? 1.3 : 1 });
-        if (lastWave) audio.drone(true);
+        if (e.huge) hud.toast('A huge wave is coming', lastWave ? 'The last of them, all at once' : 'The whole off-ramp is moving', 3200);
+        else hud.toast(`Wave ${e.index + 1}`, lastWave ? 'The last of them' : 'Coming down the off-ramp', 2600);
+        audio.play('sting', { vol: e.huge ? 1.4 : 1 });
+        if (lastWave || e.huge) audio.drone(true);
       } else if (e.t === 'cleared') {
-        hud.toast('Wave held', `Next wave in ${BREATHER}s`, 2400);
+        // a timed-out wave pays too, but the next wave's own warning follows at once
+        const next = G.sim.state.level.waves[e.index + 1];
+        audio.drone(false);
+        if (!e.late) hud.toast(`Wave held · +$${e.pay}`, next?.huge ? `A huge wave is next, in ${BREATHER}s` : `Next wave in ${BREATHER}s`, 2600);
       } else if (e.t === 'won') {
         G.ended = { won: true };
         G.endTimer = 3.4;
@@ -311,7 +368,7 @@ async function boot() {
     const won = G.ended.won;
     const stars = starsOf(s);
     if (won) saveResult(G.levelIndex, stars);
-    hud.result({ won, stars, budget: s.budget, startBudget: s.startBudget, par: s.level.par, house: G.ended.house, hasNext: G.levelIndex < LEVELS.length - 1 });
+    hud.result({ won, stars, spent: s.spent, total: totalFunds(s.level), par: s.level.par, house: G.ended.house, hasNext: G.levelIndex < LEVELS.length - 1 });
     hud.show('result');
     G.mode = 'result';
   }
@@ -342,6 +399,7 @@ async function boot() {
       if (k === '1' || k === '2' || k === '3') return setCam(+k);
     }
     if (G.mode !== 'play') return;
+    if (k === 's' || k === 'S') return selectCard('shovel');
     const ci = hud.CARD_KEYS.indexOf(k.toUpperCase());
     if (ci >= 0 && G.sim.state.level.plants[ci]) return selectCard(G.sim.state.level.plants[ci]);
     if (k === 'Escape') { if (G.selected && !G.paused) { G.selected = null; return; } return setPaused(!G.paused); }
@@ -418,13 +476,14 @@ async function boot() {
   await nextFrame();
   await prebuildZombies(p => progress(0.92 + p * 0.05), nextFrame);
   createZombie('walker', 0.777, { unique: true });   // the intro's close-up walker
+  createResident(0.62);                              // and No. 14's resident
   progress(0.97, 'Rehearsing');
   await nextFrame();
   {
     const temp = [];
     // one of every shared body, so each one's geometry is on the GPU before a horde needs it
     const samples = Object.entries(ZOMBIE_VARIANTS).flatMap(([t, n]) => [...Array(n).keys()].map(v => createZombie(t, 0.5, { variant: v })));
-    samples.push(createZombie('walker', 0.777, { unique: true }));
+    samples.push(createZombie('walker', 0.777, { unique: true }), createResident(0.62));
     samples.forEach((z, i) => {
       z.root.position.set(-8 + (i % 9) * 2, LAWN_Y, -4 - Math.floor(i / 9) * 2);
       R.scene.add(z.root); temp.push(z);
@@ -491,7 +550,7 @@ async function boot() {
       cameras.update(dt);
       focus.copy(cameras.look);
       updatePlacement(dt);
-      if (G.sim) { hud.update(G.sim.state, { selected: G.selected }); porchTags(); }
+      if (G.sim) { hud.update(G.sim.state, { selected: G.selected, refund: G.refund }); porchTags(); }
     } else if (G.mode === 'cine') {
       if (!G.freeze) cine.update(dt);
       particles.update(dt, R.camera);
@@ -556,7 +615,25 @@ async function debugBoot(R, env, world) {
     controls.update();
     window.__ll.plants = plants;
     window.__ll.icon = (t) => renderPlantIcon(R.renderer, t);
-    setInterval(() => plants.forEach(p => p.attack([new THREE.Vector3(0.3, 0, 1.2)])), 2500);
+    // a walker paces along the line so the faces have something to watch
+    const w = createZombie('walker', 0.31);
+    w.root.position.set(-13, 0.13, -2.8);
+    R.scene.add(w.root);
+    lineup.push(w);
+    const watch = new THREE.Vector3();
+    let dir = 1;
+    window.__ll.walker = w;
+    plants.watch = (dt) => {
+      w.root.position.x += dir * dt * 0.55;
+      if (w.root.position.x > 1 || w.root.position.x < -13) dir = -dir;
+      w.root.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      watch.copy(w.root.position).setY(1.6);
+      for (const p of plants) {
+        const d = p.root.position.distanceTo(w.root.position);
+        p.sense(watch, Math.max(0, Math.min(1, 1 - (d - 2) / 6)));
+      }
+    };
+    if (!params.has('calm')) setInterval(() => plants.forEach(p => p.attack([new THREE.Vector3(0.3, 0, 1.2)])), 2500);
   }
 
   loading.classList.add('gone');
@@ -564,6 +641,7 @@ async function debugBoot(R, env, world) {
   const focus = new THREE.Vector3();
   function frame() {
     const dt = Math.min(clock.getDelta(), 0.1);
+    plants.watch?.(dt);
     for (const p of plants) p.update(dt);
     for (const z of lineup) z.update(dt, { moving: params.get('still') ? false : true, speed: z.type === 'runner' ? 1.25 : 0.5, attacking: params.get('attack') === '1' });
     world.update(dt);

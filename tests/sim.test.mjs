@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSim, stars } from '../src/game/sim.js';
+import { createSim, stars, totalFunds } from '../src/game/sim.js';
+import { BREATHER, WAVE_TIMEOUT } from '../src/game/config.js';
 import { colX } from '../src/game/layout.js';
 
 function seeded(seed = 1) {
@@ -15,7 +16,7 @@ function seeded(seed = 1) {
 }
 
 const ALL = ['bramble', 'hedge', 'burrpod', 'strangle', 'hogweed'];
-const level = (o = {}) => ({ id: 0, name: 'Test', budget: 500, plants: ALL, waves: [{ groups: [] }], ...o });
+const level = (o = {}) => ({ id: 0, name: 'Test', budget: 500, plants: ALL, prep: 1e6, waves: [{ groups: [] }], ...o });
 const make = (o) => createSim({ level: level(o), rng: seeded(7) });
 const run = (sim, seconds, dt = 1 / 30, each) => {
   for (let t = 0; t < seconds; t += dt) { sim.step(dt); if (each) each(); }
@@ -41,14 +42,105 @@ test('place deducts cost; rejects occupied/budget/locked/bounds and leaves budge
   assert.equal(sim.state.budget, 0);
 });
 
-test('budget never increases: no income during waves', () => {
-  const sim = make({ waves: [{ groups: [{ type: 'walker', count: 3, interval: 1, delay: 0 }] }] });
-  sim.place('bramble', 1, 2); sim.place('bramble', 4, 2); sim.place('bramble', 7, 2);
-  const after = sim.state.budget;
+const W = (type, count, interval = 1, delay = 0) => ({ type, count, interval, delay });
+
+test('the first wave comes on its own when the countdown runs out', () => {
+  const sim = make({ prep: 5, waves: [{ groups: [W('walker', 1)] }] });
+  run(sim, 4.8);
+  assert.equal(sim.state.phase, 'prep');
+  assert.ok(sim.state.prepLeft > 0 && sim.state.prepLeft < 0.3);
+  run(sim, 0.4);
+  assert.equal(sim.state.phase, 'wave');
+});
+
+test('the next wave comes once the current one is mostly dead, straggler or not', () => {
+  const sim = make({ waves: [{ groups: [W('walker', 3, 0.1)] }, { groups: [W('walker', 1)] }] });
   sim.startWaves();
-  let max = after;
-  run(sim, 120, 1 / 30, () => { max = Math.max(max, sim.state.budget); });
-  assert.equal(max, after);
+  run(sim, 0.5);
+  const [a, b, c] = sim.state.zombies;
+  a.hp = 1; b.hp = 1;                       // 132 of 390 left: the wave is broken
+  run(sim, 0.1);
+  assert.equal(sim.state.phase, 'breather');
+  run(sim, BREATHER + 0.2);
+  assert.equal(sim.state.waveIndex, 1);
+  assert.notEqual(c.phase, 'dead');
+});
+
+test('a wave nobody breaks is overtaken by the next one on a timer', () => {
+  const sim = make({ waves: [{ groups: [W('walker', 1)] }, { groups: [W('walker', 1)] }] });
+  sim.startWaves();
+  run(sim, WAVE_TIMEOUT - 1);
+  assert.equal(sim.state.waveIndex, 0);
+  run(sim, 2);
+  assert.equal(sim.state.waveIndex, 1);
+});
+
+test('each wave held pays into the budget; a wave can set its own pay', () => {
+  const sim = make({ budget: 100, pay: 60, waves: [{ groups: [W('walker', 1)] }, { groups: [W('walker', 1)], pay: 90 }, { groups: [W('walker', 1)] }] });
+  sim.startWaves();
+  run(sim, 0.2);
+  sim.state.zombies[0].hp = 1;
+  run(sim, 0.1);
+  assert.equal(sim.state.budget, 160);
+  assert.ok(sim.drainEvents().some(e => e.t === 'cleared' && e.pay === 60));
+  run(sim, BREATHER + 0.3);
+  assert.equal(sim.state.waveIndex, 1);
+  for (const z of sim.state.zombies) z.hp = 1;
+  run(sim, 0.1);
+  assert.equal(sim.state.budget, 250);
+});
+
+test('the last wave has to be wiped out before the street is safe', () => {
+  const sim = make({ waves: [{ groups: [W('walker', 2, 0.1)] }] });
+  sim.startWaves();
+  run(sim, 0.5);
+  sim.state.zombies[0].hp = 1; sim.state.zombies[1].hp = 20;
+  run(sim, 1);
+  assert.equal(sim.state.phase, 'wave');
+});
+
+test('the shovel gives the whole cost back before the night starts', () => {
+  const sim = make({ budget: 200 });
+  sim.place('burrpod', 4, 2);
+  assert.equal(sim.state.budget, 100);
+  assert.equal(sim.dig(4, 2), 100);
+  assert.equal(sim.state.budget, 200);
+  assert.equal(sim.state.spent, 0);
+  assert.equal(sim.plantAt(4, 2), null);
+});
+
+test('once the night starts the shovel gives half back', () => {
+  const sim = make({ budget: 200, waves: [{ groups: [W('walker', 1)] }] });
+  sim.place('burrpod', 4, 2);
+  sim.startWaves();
+  sim.drainEvents();
+  assert.equal(sim.dig(4, 2), 50);
+  assert.equal(sim.state.budget, 150);
+  assert.equal(sim.state.spent, 50);
+  const ev = sim.drainEvents().map(e => e.t);
+  assert.ok(ev.includes('dig') && ev.includes('pdie'));
+  assert.equal(sim.dig(4, 2), 0);
+  assert.equal(sim.canPlace('bramble', 4, 2).ok, true);
+});
+
+test('the whip reaches over a hedge to the zombie chewing it', () => {
+  const sim = make();
+  sim.place('hedge', 4, 1);
+  sim.place('bramble', 4, 2);
+  const z = sim.spawn('walker', 4, { phase: 'lawn', y: 0.2 });
+  run(sim, 3);
+  assert.ok(z.attacking != null);
+  assert.ok(z.hp < z.maxHp);
+});
+
+test('the whip reaches 1.5 tiles past the front of its bush and no further', () => {
+  const sim = make();
+  sim.place('bramble', 4, 3);
+  const near = sim.spawn('walker', 4, { phase: 'lawn', y: 1.55 });
+  const far = sim.spawn('walker', 5, { phase: 'lawn', y: 1.4 });
+  sim.step(1 / 30);
+  assert.ok(near.hp < near.maxHp);
+  assert.equal(far.hp, far.maxHp);
 });
 
 test('zombie walks street then lawn; untouchable while y < 0', () => {
@@ -175,18 +267,39 @@ test('stars thresholds 1/2/3', () => {
 test('a level with spend limits grades stars by what was spent', () => {
   const par = { three: 280, two: 360 };
   const lvl = { budget: 450, par };
-  assert.equal(stars({ phase: 'won', budget: 170, startBudget: 450, level: lvl }), 3);   // spent 280
-  assert.equal(stars({ phase: 'won', budget: 169, startBudget: 450, level: lvl }), 2);   // spent 281
-  assert.equal(stars({ phase: 'won', budget: 90, startBudget: 450, level: lvl }), 2);    // spent 360
-  assert.equal(stars({ phase: 'won', budget: 89, startBudget: 450, level: lvl }), 1);
-  assert.equal(stars({ phase: 'lost', budget: 450, startBudget: 450, level: lvl }), 0);
+  assert.equal(stars({ phase: 'won', spent: 280, level: lvl }), 3);
+  assert.equal(stars({ phase: 'won', spent: 281, level: lvl }), 2);
+  assert.equal(stars({ phase: 'won', spent: 360, level: lvl }), 2);
+  assert.equal(stars({ phase: 'won', spent: 361, level: lvl }), 1);
+  assert.equal(stars({ phase: 'lost', spent: 0, level: lvl }), 0);
 });
 
-test('every evening has spend limits inside its budget, three stricter than two', async () => {
+test('every evening has spend limits inside what it pays out, three stricter than two', async () => {
   const { LEVELS } = await import('../src/game/config.js');
   for (const l of LEVELS) {
+    const total = totalFunds(l);
     assert.ok(l.par, `${l.name} has spend limits`);
-    assert.ok(l.par.three < l.par.two && l.par.two < l.budget, `${l.name}: ${l.par.three} < ${l.par.two} < ${l.budget}`);
+    assert.ok(l.par.three < l.par.two && l.par.two < total, `${l.name}: ${l.par.three} < ${l.par.two} < ${total}`);
+  }
+});
+
+test('each evening brings one new plant, starting with the shooter alone', async () => {
+  const { LEVELS } = await import('../src/game/config.js');
+  assert.deepEqual(LEVELS[0].plants, ['burrpod']);
+  for (let i = 1; i < LEVELS.length; i++) {
+    const added = LEVELS[i].plants.filter(t => !LEVELS[i - 1].plants.includes(t));
+    assert.equal(added.length, 1, `evening ${i + 1} adds ${added}`);
+    assert.ok(LEVELS[i - 1].plants.every(t => LEVELS[i].plants.includes(t)));
+  }
+});
+
+test('every evening ends on its biggest wave, flagged huge', async () => {
+  const { LEVELS } = await import('../src/game/config.js');
+  const size = w => w.groups.reduce((a, g) => a + g.count, 0);
+  for (const l of LEVELS) {
+    const last = l.waves[l.waves.length - 1];
+    assert.ok(last.huge, `${l.name} ends on a huge wave`);
+    assert.ok(l.waves.every(w => size(w) <= size(last)));
   }
 });
 

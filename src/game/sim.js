@@ -2,7 +2,7 @@
 // Zombie lawn position `y` is in rows: y < 0 is sidewalk/street, 0..5 is lawn, 5 is the porch.
 
 import { COLS, ROWS, TILE, DOOR_Y, SPAWN_X, STREET, colX, houseOfCol } from './layout.js';
-import { PLANTS, ZOMBIES, LEVELS, DOOR_HP, STREET_SPEED_MUL, BREATHER, MAX_SUBSTEP } from './config.js';
+import { PLANTS, ZOMBIES, LEVELS, DOOR_HP, STREET_SPEED_MUL, BREATHER, WAVE_BREAK, WAVE_TIMEOUT, PREP, REFUND_LIVE, MAX_SUBSTEP } from './config.js';
 
 const DOOR_STOP = DOOR_Y - 0.25;
 const BLOCK_AHEAD = 0.25;
@@ -16,18 +16,26 @@ const stopY = row => Math.max(row - BLOCK_AHEAD, 0.02);
 export function stars(s) {
   if (s.phase !== 'won') return 0;
   const par = s.level?.par;
-  if (par) {
-    const spent = s.startBudget - s.budget;
-    return spent <= par.three + EPS ? 3 : spent <= par.two + EPS ? 2 : 1;
-  }
+  const spent = s.spent ?? (s.startBudget - s.budget);
+  if (par) return spent <= par.three + EPS ? 3 : spent <= par.two + EPS ? 2 : 1;
   const r = s.budget / s.startBudget;
   return r >= 0.5 ? 3 : r >= 0.25 ? 2 : 1;
+}
+
+// what a wave pays out once it is held (nothing after the last one: the night is over)
+export const wavePay = (level, i) => i >= level.waves.length - 1 ? 0 : (level.waves[i].pay ?? level.pay ?? 0);
+// everything an evening can put in the player's hands: the starting budget plus every payout
+export function totalFunds(level) {
+  let t = level.budget;
+  for (let i = 0; i < level.waves.length; i++) t += wavePay(level, i);
+  return t;
 }
 
 export function createSim({ levelIndex = 0, level = LEVELS[levelIndex], rng = Math.random } = {}) {
   const state = {
     phase: 'prep', time: 0,
-    budget: level.budget, startBudget: level.budget,
+    budget: level.budget, startBudget: level.budget, spent: 0,
+    prepLeft: level.prep ?? PREP,
     waveIndex: -1, waveCount: level.waves.length,
     zombies: [], plants: [], projectiles: [],
     doors: [DOOR_HP, DOOR_HP, DOOR_HP],
@@ -40,7 +48,7 @@ export function createSim({ levelIndex = 0, level = LEVELS[levelIndex], rng = Ma
   const key = (c, r) => c * 16 + r;
   let nextId = 1;
   let schedule = [];
-  let waveTime = 0;
+  let waveTime = 0, waveHealth = 0, lastSpawnAt = 0;
   let lastCol = -1;
 
   const over = () => state.phase === 'won' || state.phase === 'lost';
@@ -61,10 +69,27 @@ export function createSim({ levelIndex = 0, level = LEVELS[levelIndex], rng = Ma
     const def = PLANTS[type];
     const p = { id: nextId++, type, col, row, hp: def.hp, maxHp: def.hp, cooldown: 0, pulse: 0, removed: false };
     state.budget -= def.cost;
+    state.spent += def.cost;
     grid.set(key(col, row), p);
     state.plants.push(p);
     emit({ t: 'place', p });
     return p;
+  }
+
+  // the shovel: dig a plant up for its whole cost before the night starts, half after
+  function refundFor(type) {
+    const cost = PLANTS[type].cost;
+    return state.phase === 'prep' ? cost : Math.floor(cost * REFUND_LIVE / 5) * 5;
+  }
+  function dig(col, row) {
+    const p = grid.get(key(col, row));
+    if (!p || over()) return 0;
+    const refund = refundFor(p.type);
+    state.budget += refund;
+    state.spent -= refund;
+    emit({ t: 'dig', p, refund });
+    removePlant(p);
+    return refund;
   }
 
   function removePlant(p) {
@@ -139,12 +164,15 @@ export function createSim({ levelIndex = 0, level = LEVELS[levelIndex], rng = Ma
     state.phase = 'wave';
     waveTime = 0;
     schedule = [];
+    waveHealth = 0;
     for (const g of level.waves[i].groups) {
       for (let k = 0; k < g.count; k++) schedule.push({ at: (g.delay || 0) + k * g.interval, type: g.type, cols: g.cols });
+      waveHealth += (ZOMBIES[g.type].hp + ZOMBIES[g.type].armor) * g.count;
     }
     schedule.sort((a, b) => a.at - b.at);
+    lastSpawnAt = schedule.length ? schedule[schedule.length - 1].at : 0;
     state.spawnsLeft = schedule.length;
-    emit({ t: 'wave', index: i });
+    emit({ t: 'wave', index: i, huge: !!level.waves[i].huge, last: i === state.waveCount - 1 });
   }
 
   function startWaves() {
@@ -155,29 +183,40 @@ export function createSim({ levelIndex = 0, level = LEVELS[levelIndex], rng = Ma
     if (state.phase === 'breather') beginWave(state.waveIndex + 1);
   }
 
+  // a wave is over for the player: pay out, then either breathe or (timed out) go straight on
+  function hold(late) {
+    const pay = wavePay(level, state.waveIndex);
+    state.budget += pay;
+    emit({ t: 'cleared', index: state.waveIndex, pay, late });
+    if (late) { beginWave(state.waveIndex + 1); return; }
+    state.phase = 'breather';
+    state.breatherLeft = BREATHER;
+  }
+
   function lose(house) {
     state.phase = 'lost';
     emit({ t: 'lost', house });
   }
 
   function stepWaves(dt) {
-    if (state.phase === 'wave') {
+    if (state.phase === 'prep') {
+      state.prepLeft -= dt;
+      if (state.prepLeft <= EPS) beginWave(0);
+    } else if (state.phase === 'wave') {
       waveTime += dt;
       while (schedule.length && schedule[0].at <= waveTime + EPS) {
         const s = schedule.shift();
         spawn(s.type, pickCol(s.cols));
       }
       state.spawnsLeft = schedule.length;
-      if (!schedule.length && !state.zombies.some(alive)) {
-        if (state.waveIndex >= state.waveCount - 1) {
-          state.phase = 'won';
-          emit({ t: 'won' });
-        } else {
-          state.phase = 'breather';
-          state.breatherLeft = BREATHER;
-          emit({ t: 'cleared', index: state.waveIndex });
-        }
-      }
+      if (schedule.length) return;
+      const last = state.waveIndex >= state.waveCount - 1;
+      let left = 0;
+      for (const z of state.zombies) if (alive(z)) left += z.hp + z.armor;
+      if (last) {
+        if (left <= 0) { state.phase = 'won'; emit({ t: 'won' }); }
+      } else if (left <= waveHealth * WAVE_BREAK + EPS) hold(false);
+      else if (waveTime >= lastSpawnAt + WAVE_TIMEOUT - EPS) hold(true);
     } else if (state.phase === 'breather') {
       state.breatherLeft -= dt;
       if (state.breatherLeft <= 0) beginWave(state.waveIndex + 1);
@@ -194,7 +233,8 @@ export function createSim({ levelIndex = 0, level = LEVELS[levelIndex], rng = Ma
       p.pulse = Math.max(0, p.pulse - dt);
       if (p.type === 'bramble') {
         if (p.cooldown > 0) continue;
-        const t = lawn.filter(z => alive(z) && Math.abs(dxT(z.col, p.col)) <= 1 + EPS && Math.abs(z.y - py) <= def.reach + 0.5);
+        // reach is measured from the bush's front edge, so it lashes over a hedge planted in front
+        const t = lawn.filter(z => alive(z) && Math.abs(dxT(z.col, p.col)) <= 1 + EPS && z.y >= p.row - def.reach - EPS && z.y <= py + 1.5);
         if (!t.length) continue;
         emit({ t: 'attack', p, targets: t.map(z => z.id) });
         for (const z of t) damage(z, def.damage * (ZOMBIES[z.type].low ? def.lowMul : 1));
@@ -341,5 +381,5 @@ export function createSim({ levelIndex = 0, level = LEVELS[levelIndex], rng = Ma
 
   const plantAt = (col, row) => grid.get(key(col, row)) || null;
 
-  return { state, canPlace, place, spawn, startWaves, callNextWave, step, drainEvents, plantAt };
+  return { state, canPlace, place, dig, refundFor, spawn, startWaves, callNextWave, step, drainEvents, plantAt };
 }

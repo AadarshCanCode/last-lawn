@@ -152,3 +152,22 @@ body.placing #view { cursor: crosshair; }
 .result .row .primary { color: var(--amber); }
 
 @media (max-width: 1050px) { .hint { display: none; } .card { width: 98px; } .card img { height: 80px; } }
+
+/* drag-and-drop planting, the shovel, payouts and the wave bar */
+.card { touch-action: none; -webkit-user-drag: none; }
+.card img { -webkit-user-drag: none; pointer-events: none; }
+.card .ico { height: 92px; display: flex; align-items: center; justify-content: center; }
+.card .ico svg { width: 58px; height: 58px; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.55)); transform: rotate(-18deg); }
+.card.shovel { width: 92px; margin-left: 8px; }
+.card.shovel .cc { color: var(--dim); font-weight: 500; }
+.card.shovel.sel .cc { color: var(--amber); }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.budget.gain { animation: gain 0.9s ease-out; }
+@keyframes gain { 0% { color: #b9e08e; transform: scale(1.12); } 100% { color: inherit; transform: scale(1); } }
+.wavebar { display: flex; gap: 4px; margin: 10px 0 2px; align-items: flex-end; height: 12px; }
+.wavebar i { width: 16px; height: 4px; background: rgba(233,228,218,0.16); transition: background 0.4s; }
+.wavebar i.huge { height: 12px; width: 6px; margin: 0 3px; background: rgba(185,55,43,0.45); }
+.wavebar i.done { background: var(--amber); }
+.wavebar i.huge.done { background: var(--blood); }
+.wavebar i.now { background: var(--ink); }
+@media (max-width: 1050px) { .card.shovel { width: 80px; } .card .ico { height: 80px; } }

@@ -39,11 +39,15 @@ test('design costs, unlock order and level shape', () => {
   assert.equal(PLANTS.strangle.cost, 75);
   assert.equal(PLANTS.hogweed.cost, 125);
   assert.deepEqual(Object.keys(ZOMBIES), ['walker', 'crawler', 'runner', 'riot', 'bloater']);
-  assert.deepEqual(LEVELS.map(l => l.waves.length), [3, 3, 4, 4, 5]);
-  assert.deepEqual(LEVELS[0].plants, ['bramble', 'hedge']);
-  assert.ok(LEVELS[1].plants.includes('burrpod'));
-  assert.ok(LEVELS[2].plants.includes('strangle'));
-  assert.ok(LEVELS[3].plants.includes('hogweed'));
+  assert.deepEqual(LEVELS.map(l => l.waves.length), [5, 6, 7, 8, 8]);
+  // the shooter first, then one new plant each evening
+  assert.deepEqual(LEVELS[0].plants, ['burrpod']);
+  assert.equal(LEVELS[1].plants.at(-1), 'bramble');
+  assert.equal(LEVELS[2].plants.at(-1), 'hedge');
+  assert.equal(LEVELS[3].plants.at(-1), 'hogweed');
+  assert.equal(LEVELS[4].plants.at(-1), 'strangle');
+  // the first evening only walks to the middle house, like a one-lane tutorial
+  assert.ok(LEVELS[0].waves.every(w => w.groups.every(g => g.cols && g.cols.every(c => c >= 3 && c <= 5))));
   // each level introduces its zombie type
   const typesIn = l => new Set(l.waves.flatMap(w => w.groups.map(g => g.type)));
   assert.ok(typesIn(LEVELS[0]).has('walker') && typesIn(LEVELS[0]).size === 1);

@@ -4,7 +4,7 @@
 // For each level it reports how a careless player does (random full-budget layouts and
 // lopsided ones), how a sensible hand-built defence does, and the cheapest layout a
 // search can find that wins every seed (the skill ceiling: what a 3-star run costs).
-import { createSim, stars } from '../src/game/sim.js';
+import { createSim, stars, totalFunds } from '../src/game/sim.js';
 import { LEVELS, PLANTS } from '../src/game/config.js';
 import { COLS, ROWS } from '../src/game/layout.js';
 import { pathToFileURL } from 'node:url';
@@ -20,7 +20,8 @@ function mulberry32(a) {
   };
 }
 
-// a layout is a list of [type, col, row, wave] — wave is when the player buys it (0 = before the night)
+// a layout is a list of [type, col, row] in buying order: the player buys each one as soon as
+// the budget allows (it grows with every wave held), and lets the countdown run
 // reactive: like a player watching the board, plant a bramble in the path of anything that
 // is past the middle of a lawn with nothing left in front of it
 function react(sim) {
@@ -37,20 +38,26 @@ function react(sim) {
 export { mulberry32, SEEDS };
 export function play(levelIndex, layout, seed, { maxTime = 1200, reactive = false } = {}) {
   const sim = createSim({ levelIndex, rng: mulberry32(seed) });
-  const pending = [...layout].sort((a, b) => (a[3] || 0) - (b[3] || 0));
-  const buy = wave => { while (pending.length && (pending[0][3] || 0) <= wave) { const [t, c, r] = pending.shift(); sim.place(t, c, r); } };
-  buy(0);
-  sim.startWaves();
-  let lastWave = 0, kills = 0;
+  const pending = [...layout];
+  const buy = () => {
+    while (pending.length) {
+      const [t, c, r] = pending[0];
+      const ok = sim.canPlace(t, c, r);
+      if (ok.reason === 'budget') return;        // wait for the next payout
+      pending.shift();
+      if (ok.ok) sim.place(t, c, r);
+    }
+  };
+  let kills = 0;
   while (sim.state.phase !== 'won' && sim.state.phase !== 'lost' && sim.state.time < maxTime) {
+    buy();
     sim.step(0.25);
     for (const e of sim.drainEvents()) if (e.t === 'zdie') kills++;
-    if (sim.state.waveIndex > lastWave) { lastWave = sim.state.waveIndex; buy(lastWave); }
     if (reactive) react(sim);
   }
   const s = sim.state;
   const cleared = s.phase === 'won' ? s.waveCount : Math.max(0, s.waveIndex);
-  return { won: s.phase === 'won', budget: s.budget, stars: stars(s), time: s.time, minDoor: Math.min(...s.doors), wave: s.waveIndex, cleared, kills, doorSum: s.doors.reduce((a, b) => a + b, 0) };
+  return { won: s.phase === 'won', budget: s.budget, spent: s.spent, stars: stars(s), time: s.time, minDoor: Math.min(...s.doors), wave: s.waveIndex, cleared, kills, doorSum: s.doors.reduce((a, b) => a + b, 0) };
 }
 
 // how close a layout gets: wins first, then waves cleared, then door health left
@@ -68,7 +75,7 @@ function fitness(levelIndex, layout, seeds) {
 export function buildWinner(levelIndex, r) {
   const level = LEVELS[levelIndex];
   const seeds = SEEDS.slice(0, 4);
-  let lay = [], budget = level.budget;
+  let lay = [], budget = totalFunds(level);
   for (let step = 0; step < 24; step++) {
     if (evaluate(levelIndex, lay).winRate === 1) break;
     let best = null;
@@ -76,7 +83,7 @@ export function buildWinner(levelIndex, r) {
       if (PLANTS[t].cost > budget) continue;
       for (let c = 0; c < COLS; c++) for (let w = 0; w < ROWS; w++) {
         if (lay.some(p => p[1] === c && p[2] === w)) continue;
-        const cand = [...lay, [t, c, w, 0]];
+        const cand = [...lay, [t, c, w]];
         const f = fitness(levelIndex, cand, seeds) - PLANTS[t].cost * 1.5;
         if (!best || f > best.f) best = { f, cand };
       }
@@ -94,6 +101,7 @@ export function evaluate(levelIndex, layout, seeds = SEEDS, opts = {}) {
   return {
     winRate: wins.length / runs.length,
     budget: runs[0].budget,
+    spent: Math.max(...runs.map(r => r.spent)),
     stars: wins.length ? Math.min(...wins.map(r => r.stars)) : 0,
     time: runs.reduce((a, r) => a + r.time, 0) / runs.length,
     minDoor: Math.min(...runs.map(r => r.minDoor)),
@@ -105,44 +113,44 @@ export const cost = layout => layout.reduce((a, [t]) => a + PLANTS[t].cost, 0);
 
 export function randomLayout(level, r, { cols = null, rows = null } = {}) {
   const out = [], used = new Set();
-  let budget = level.budget, fails = 0;
+  let budget = totalFunds(level), fails = 0;
   const cheapest = Math.min(...level.plants.map(t => PLANTS[t].cost));
   while (budget >= cheapest && fails < 60) {
     const t = level.plants[Math.floor(r() * level.plants.length)];
     const c = cols ? cols[Math.floor(r() * cols.length)] : Math.floor(r() * COLS);
     const w = rows ? rows[Math.floor(r() * rows.length)] : Math.floor(r() * ROWS);
     if (PLANTS[t].cost > budget || used.has(c * 8 + w)) { fails++; continue; }
-    used.add(c * 8 + w); out.push([t, c, w, 0]); budget -= PLANTS[t].cost;
+    used.add(c * 8 + w); out.push([t, c, w]); budget -= PLANTS[t].cost;
   }
   return out;
 }
 
-// sensible defences a thoughtful first-time player might build (not optimal)
+// sensible defences a thoughtful first-time player might build (not optimal), in buying order
 export const CAREFUL = [
-  // 1: a bramble in the middle of each lawn, a hedge in front of each
-  [['bramble', 1, 1], ['bramble', 4, 1], ['bramble', 7, 1], ['hedge', 1, 0], ['hedge', 4, 0], ['hedge', 7, 0]],
-  // 2: same, plus mortars covering the middle lawn and one flank
-  [['bramble', 1, 1], ['bramble', 4, 1], ['bramble', 7, 1], ['hedge', 4, 0], ['burrpod', 4, 3], ['burrpod', 1, 3]],
-  // 3: brambles, a vine on each lot, hedges in front
-  [['bramble', 1, 1], ['bramble', 4, 1], ['bramble', 7, 1], ['strangle', 1, 2], ['strangle', 4, 2], ['strangle', 7, 2], ['hedge', 4, 0]],
-  // 4: the hedge-and-bramble front from evening 3, hogweed for the riots in the middle, vines on the flanks
-  [['hedge', 1, 0], ['hedge', 4, 0], ['hedge', 7, 0], ['bramble', 1, 1], ['bramble', 4, 1], ['bramble', 7, 1], ['hogweed', 4, 2], ['strangle', 1, 2], ['strangle', 7, 2]],
-  // 5: the same front with hogweed behind every lawn
-  [['hedge', 1, 0], ['hedge', 4, 0], ['hedge', 7, 0], ['bramble', 1, 1], ['bramble', 4, 1], ['bramble', 7, 1], ['hogweed', 1, 2], ['hogweed', 4, 2], ['hogweed', 7, 2]],
-].map(l => l.map(([t, c, r]) => [t, c, r, 0]));
+  // 1: a burrpod down each of No. 14's columns, then a second line
+  [['burrpod', 4, 3], ['burrpod', 3, 3], ['burrpod', 5, 3], ['burrpod', 4, 4], ['burrpod', 3, 4]],
+  // 2: a whip on each lawn, then burrpods behind them for the crawlers
+  [['bramble', 4, 1], ['bramble', 1, 1], ['bramble', 7, 1], ['burrpod', 4, 3], ['burrpod', 1, 3], ['burrpod', 7, 3], ['bramble', 3, 1], ['bramble', 5, 1]],
+  // 3: whips, hedges out in front of them, burrpods at the back
+  [['bramble', 4, 1], ['bramble', 1, 1], ['bramble', 7, 1], ['hedge', 4, 0], ['hedge', 1, 0], ['hedge', 7, 0], ['burrpod', 4, 3], ['burrpod', 1, 3], ['burrpod', 7, 3], ['bramble', 3, 1], ['bramble', 5, 1]],
+  // 4: the same front, hogweed behind each lawn for the riots
+  [['bramble', 4, 1], ['bramble', 1, 1], ['bramble', 7, 1], ['hedge', 4, 0], ['hedge', 1, 0], ['hedge', 7, 0], ['hogweed', 4, 2], ['hogweed', 1, 2], ['hogweed', 7, 2], ['burrpod', 4, 3], ['burrpod', 1, 3], ['burrpod', 7, 3]],
+  // 5: the riot-line defence plus a stranglevine on each lawn
+  [['bramble', 4, 1], ['bramble', 1, 1], ['bramble', 7, 1], ['hedge', 4, 0], ['hedge', 1, 0], ['hedge', 7, 0], ['hogweed', 4, 2], ['hogweed', 1, 2], ['hogweed', 7, 2], ['strangle', 4, 3], ['strangle', 1, 3], ['strangle', 7, 3], ['burrpod', 4, 4], ['burrpod', 1, 4], ['burrpod', 7, 4]],
+];
 
 // spend a third of the budget on each lawn, random plants on random tiles (covers every house, no plan)
 export function noviceLayout(level, r) {
   const out = [];
   const cheapest = Math.min(...level.plants.map(t => PLANTS[t].cost));
-  let left = level.budget;
+  let left = totalFunds(level);
   for (let lot = 0; lot < 3; lot++) {
-    let share = lot === 2 ? left : Math.floor(level.budget / 3), fails = 0;
+    let share = lot === 2 ? left : Math.floor(totalFunds(level) / 3), fails = 0;
     while (share >= cheapest && fails < 40) {
       const t = level.plants[Math.floor(r() * level.plants.length)];
       const c = lot * 3 + Math.floor(r() * 3), w = Math.floor(r() * ROWS);
       if (PLANTS[t].cost > share || out.some(p => p[1] === c && p[2] === w)) { fails++; continue; }
-      out.push([t, c, w, 0]); share -= PLANTS[t].cost; left -= PLANTS[t].cost;
+      out.push([t, c, w]); share -= PLANTS[t].cost; left -= PLANTS[t].cost;
     }
   }
   return out;
@@ -194,7 +202,7 @@ export function report(which) {
   for (const li of which) {
     const level = LEVELS[li];
     const r = mulberry32(1000 + li);
-    console.log(`\n=== Evening ${li + 1}: ${level.name}  (budget $${level.budget}; ${level.plants.join(', ')})`);
+    console.log(`\n=== Evening ${li + 1}: ${level.name}  (start $${level.budget}, $${totalFunds(level)} in all; ${level.plants.join(', ')})`);
     const none = evaluate(li, []);
     console.log(`  no plants          win ${pct(none.winRate)}  lost at wave ${none.lostAtWave.join(',')}`);
 
@@ -210,7 +218,7 @@ export function report(which) {
     console.log(`  porch-huggers      win ${pct(front.winRate)}`);
 
     const careful = CAREFUL[li].filter(([t]) => level.plants.includes(t));
-    const line = (label, ev) => console.log(`  ${label.padEnd(18)} win ${pct(ev.winRate)}  stars ${ev.stars}  left $${ev.budget}  min door ${Math.round(ev.minDoor)}  ~${Math.round(ev.time)} s  ${ev.lostAtWave.length ? 'lost at ' + ev.lostAtWave.join(',') : ''}`);
+    const line = (label, ev) => console.log(`  ${label.padEnd(18)} win ${pct(ev.winRate)}  stars ${ev.stars}  spent $${ev.spent}  min door ${Math.round(ev.minDoor)}  ~${Math.round(ev.time)} s  ${ev.lostAtWave.length ? 'lost at ' + ev.lostAtWave.join(',') : ''}`);
     line(`careful ($${cost(careful)})`, evaluate(li, careful));
     line('careful + reacts', evaluate(li, careful, SEEDS, { reactive: true }));
     line('novice + reacts', evaluate(li, novLays[0], SEEDS, { reactive: true }));
@@ -219,7 +227,7 @@ export function report(which) {
     line(`greedy ($${cost(built)})`, evaluate(li, built));
     const best = cheapestWinner(li, [built, careful, ...novLays.filter((_, i) => nov[i].winRate === 1)], r);
     if (best) {
-      console.log(`  cheapest winner    $${cost(best.lay)} = ${pct(cost(best.lay) / level.budget)} of budget -> ${best.ev.stars} stars, min door ${Math.round(best.ev.minDoor)}, ~${Math.round(best.ev.time)} s`);
+      console.log(`  cheapest winner    $${cost(best.lay)} =${pct(cost(best.lay) / totalFunds(level))} of funds -> ${best.ev.stars} stars, min door ${Math.round(best.ev.minDoor)}, ~${Math.round(best.ev.time)} s`);
       console.log(`                     ${best.lay.map(([t, c, w]) => `${t}@${c},${w}`).join('  ')}`);
     } else console.log('  cheapest winner    none found');
   }

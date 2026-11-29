@@ -2,14 +2,20 @@
 
 export const DOOR_HP = 400;
 export const STREET_SPEED_MUL = 1.6;   // walkers move a little faster on open asphalt
-export const BREATHER = 10;            // seconds between waves
+// Waves come on their own, the way the genre does it: the next wave follows a short breather
+// once the current one is broken (most of its health gone), or after a timeout either way.
+export const BREATHER = 8;             // seconds from a wave breaking to the next one
+export const WAVE_BREAK = 0.35;        // a wave is broken once this share of its health is left
+export const WAVE_TIMEOUT = 30;        // seconds after a wave's last spawn before the next comes regardless
+export const PREP = 25;                // seconds to plant before the first wave, unless it is called early
+export const REFUND_LIVE = 0.5;        // what the shovel gives back once the night has started
 export const MAX_SUBSTEP = 1 / 30;
 
 export const PLANTS = {
   bramble: {
     name: 'Bramblewhip', cost: 50, hp: 300,
-    damage: 20, cooldown: 1.0, reach: 1, lowMul: 0.35,
-    desc: 'Thorned canes lash everything on and around its tile. Crawlers slip under them.',
+    damage: 20, cooldown: 1.0, reach: 1.5, lowMul: 0.35,
+    desc: 'Thorned canes lash anything up to a tile and a half in front, even over a hedge. Crawlers slip under them.',
   },
   hedge: {
     name: 'Boxwood Hedge', cost: 40, hp: 1400,
@@ -17,8 +23,8 @@ export const PLANTS = {
   },
   burrpod: {
     name: 'Burrpod Mortar', cost: 100, hp: 240,
-    damage: 48, splash: 22, splashRadius: 0.8, range: 4, cooldown: 2.4, flight: 0.9,
-    desc: 'A heavy gourd that lobs seed pods toward the street.',
+    damage: 48, splash: 22, splashRadius: 0.8, range: 5.5, cooldown: 2.4, flight: 0.9,
+    desc: 'Your shooter. A heavy gourd that lobs burrs at the first one coming up its column, anywhere on the lawn.',
   },
   strangle: {
     name: 'Stranglevine', cost: 75, hp: 320,
@@ -40,61 +46,82 @@ export const ZOMBIES = {
   bloater: { name: 'Bloater', hp: 420, armor: 0,   speed: 0.3,  dps: 30, burstDamage: 220, burstRadius: 1.3 },
 };
 
-const g = (type, count, interval, delay = 0) => ({ type, count, interval, delay });
+// group: a run of one zombie type. cols limits which lawns it walks to (all of them by default)
+const g = (type, count, interval, delay = 0, cols) => ({ type, count, interval, delay, cols });
+const MID = [3, 4, 5];   // No. 14's lawn
 
+// Each evening hands over one new plant and sends one new kind of zombie, the way the
+// genre teaches: the shooter alone on one lawn first, then a melee plant, a wall, an
+// armour-breaker and crowd control. The budget starts small and grows with every wave held.
+// Every evening ends on a huge wave; the long ones have a second huge wave halfway.
 export const LEVELS = [
   {
-    id: 1, name: 'First Sightings', budget: 300, par: { three: 150, two: 225 },
-    plants: ['bramble', 'hedge'],
-    blurb: 'A few of them wandered off the highway. Hold the lawns.',
+    id: 1, name: 'First Sightings', budget: 200, pay: 100, prep: 30, par: { three: 400, two: 500 },
+    plants: ['burrpod'],
+    blurb: 'A few of them wandered off the highway toward No. 14. Plant burrpods in their path.',
     waves: [
-      { groups: [g('walker', 4, 6)] },
-      { groups: [g('walker', 6, 4.5)] },
-      { groups: [g('walker', 10, 3)] },
+      { groups: [g('walker', 1, 1, 0, [4])] },
+      { groups: [g('walker', 2, 8, 0, MID)] },
+      { groups: [g('walker', 2, 5, 0, MID)] },
+      { groups: [g('walker', 3, 5, 0, MID)] },
+      { groups: [g('walker', 6, 2.6, 0, MID)], huge: true },
     ],
   },
   {
-    id: 2, name: 'The Off-Ramp', budget: 400, par: { three: 200, two: 300 },
-    plants: ['bramble', 'hedge', 'burrpod'],
-    blurb: 'The ones that lost their legs still crawl. Burrpods can reach them early.',
+    id: 2, name: 'The Off-Ramp', budget: 250, pay: 75, par: { three: 500, two: 575 },
+    plants: ['burrpod', 'bramble'],
+    blurb: 'All three lawns now. Bramblewhips lash anything close, but the ones that crawl slip under them.',
     waves: [
-      { groups: [g('walker', 5, 5)] },
-      { groups: [g('walker', 5, 5), g('crawler', 4, 4, 6)] },
-      { groups: [g('walker', 7, 3), g('crawler', 6, 2.5, 4)] },
+      { groups: [g('walker', 2, 7)] },
+      { groups: [g('walker', 3, 5)] },
+      { groups: [g('walker', 3, 4), g('crawler', 1, 1, 7)] },
+      { groups: [g('walker', 4, 4), g('crawler', 2, 4, 4)] },
+      { groups: [g('walker', 5, 3), g('crawler', 2, 3, 6)] },
+      { groups: [g('walker', 8, 1.8), g('crawler', 4, 2, 3)], huge: true },
     ],
   },
   {
-    id: 3, name: 'Rush Hour', budget: 450, par: { three: 280, two: 360 },
-    plants: ['bramble', 'hedge', 'burrpod', 'strangle'],
-    blurb: 'Fresh ones. They still remember how to run.',
+    id: 3, name: 'Rush Hour', budget: 300, pay: 75, par: { three: 600, two: 700 },
+    plants: ['burrpod', 'bramble', 'hedge'],
+    blurb: 'Fresh ones. They still remember how to run. A hedge holds them where the whips can reach.',
     waves: [
-      { groups: [g('walker', 6, 4)] },
-      { groups: [g('walker', 6, 4), g('runner', 3, 6, 10)] },
-      { groups: [g('crawler', 8, 2), g('runner', 5, 4)] },
-      { groups: [g('walker', 10, 2.5), g('runner', 6, 3, 8), g('crawler', 6, 2, 15)] },
+      { groups: [g('walker', 3, 5)] },
+      { groups: [g('walker', 3, 4), g('runner', 1, 1, 8)] },
+      { groups: [g('walker', 3, 4), g('crawler', 2, 3, 3), g('runner', 2, 5, 6)] },
+      { groups: [g('runner', 3, 4), g('walker', 4, 3)] },
+      { groups: [g('walker', 5, 3), g('crawler', 3, 3, 4), g('runner', 3, 4, 6)] },
+      { groups: [g('runner', 4, 3), g('walker', 6, 2.5), g('crawler', 3, 2)] },
+      { groups: [g('walker', 10, 1.5), g('runner', 6, 2, 4), g('crawler', 5, 2, 8)], huge: true },
     ],
   },
   {
-    id: 4, name: 'Riot Line', budget: 600, par: { three: 440, two: 520 },
-    plants: ['bramble', 'hedge', 'burrpod', 'strangle', 'hogweed'],
-    blurb: 'The police line on the interstate fell. Its officers are coming home.',
+    id: 4, name: 'Riot Line', budget: 350, pay: 100, par: { three: 850, two: 950 },
+    plants: ['burrpod', 'bramble', 'hedge', 'hogweed'],
+    blurb: 'The police line on the interstate fell, and its officers are coming home in their armour. Hogweed sap eats through it.',
     waves: [
-      { groups: [g('walker', 6, 4), g('riot', 2, 8, 8)] },
-      { groups: [g('runner', 5, 3), g('riot', 3, 6)] },
-      { groups: [g('crawler', 10, 1.5), g('riot', 4, 5, 5)] },
-      { groups: [g('walker', 10, 2), g('runner', 6, 3), g('riot', 5, 4, 6)] },
+      { groups: [g('walker', 4, 4)] },
+      { groups: [g('walker', 3, 4), g('riot', 1, 1, 6)] },
+      { groups: [g('runner', 3, 4), g('riot', 1, 1, 8)] },
+      { groups: [g('walker', 5, 3), g('crawler', 3, 3), g('riot', 2, 6, 4)] },
+      { groups: [g('walker', 8, 1.5), g('riot', 3, 4, 4), g('runner', 3, 3, 6)], huge: true },
+      { groups: [g('runner', 4, 3), g('riot', 2, 5)] },
+      { groups: [g('crawler', 6, 1.5), g('walker', 5, 2.5), g('riot', 2, 5, 4)] },
+      { groups: [g('walker', 12, 1.2), g('runner', 6, 2, 4), g('riot', 5, 3, 6), g('crawler', 5, 2, 8)], huge: true },
     ],
   },
   {
-    id: 5, name: 'The Herd', budget: 720, par: { three: 600, two: 670 },
-    plants: ['bramble', 'hedge', 'burrpod', 'strangle', 'hogweed'],
-    blurb: 'The whole highway is moving. This is the herd.',
+    id: 5, name: 'The Herd', budget: 400, pay: 100, par: { three: 900, two: 1080 },
+    plants: ['burrpod', 'bramble', 'hedge', 'hogweed', 'strangle'],
+    blurb: 'The whole highway is moving. The swollen ones burst. Stranglevine drags the herd to a crawl.',
     waves: [
-      { groups: [g('walker', 8, 3), g('crawler', 5, 2)] },
-      { groups: [g('runner', 6, 3), g('bloater', 1, 1, 10)] },
-      { groups: [g('riot', 4, 5), g('walker', 8, 2.5), g('bloater', 2, 12, 6)] },
-      { groups: [g('runner', 8, 2), g('crawler', 10, 1.5), g('riot', 4, 5)] },
-      { groups: [g('walker', 16, 1.2), g('runner', 8, 2, 5), g('riot', 5, 4, 8), g('bloater', 3, 8, 10), g('crawler', 10, 1.5, 3)] },
+      { groups: [g('walker', 5, 3)] },
+      { groups: [g('walker', 4, 3), g('bloater', 1, 1, 8)] },
+      { groups: [g('runner', 4, 3), g('crawler', 4, 2), g('riot', 1, 1, 6)] },
+      { groups: [g('walker', 6, 2.5), g('riot', 2, 5, 3), g('bloater', 1, 1, 10)] },
+      { groups: [g('walker', 12, 1.2), g('runner', 5, 2.5, 4), g('riot', 3, 4, 6), g('bloater', 1, 1, 12)], huge: true },
+      { groups: [g('crawler', 8, 1.5), g('runner', 4, 3, 3)] },
+      { groups: [g('riot', 4, 4), g('walker', 6, 2), g('bloater', 2, 8, 6)] },
+      { groups: [g('walker', 16, 1), g('runner', 8, 1.8, 4), g('riot', 5, 3, 6), g('bloater', 3, 6, 10), g('crawler', 8, 1.5, 3)], huge: true },
     ],
   },
 ];
