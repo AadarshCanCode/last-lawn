@@ -61,7 +61,7 @@ const MID = [3, 4, 5];   // No. 14's lawn
 // Every evening ends on a huge wave; the long ones have a second huge wave halfway.
 export const LEVELS = [
   {
-    id: 1, name: 'First Sightings', budget: 200, pay: 100, prep: 30, par: { three: 400, two: 500 },
+    id: 1, name: 'First Sightings', budget: 300, pay: 100, prep: 30, par: { three: 400, two: 500 },
     plants: ['burrpod'],
     blurb: 'A few of them wandered off the highway toward No. 14. Plant burrpods in their path.',
     waves: [
