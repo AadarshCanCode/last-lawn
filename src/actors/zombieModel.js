@@ -97,17 +97,39 @@ function lathe(profile, { segs = 22, step = 0.014 } = {}) {
 function ellipsoid(rx, ry, rz, ws = 18, hs = 14) { return new THREE.SphereGeometry(1, ws, hs).scale(rx, ry, rz); }
 function capsule(r, len, rs = 8) { return new THREE.CapsuleGeometry(r, len, 3, rs); }
 
+// Lathes and spheres repeat the vertices along their seam (for the texture wrap). Averaging the
+// normals of vertices that share a position makes both sides of a seam move together under the
+// noise displacement and shade alike, instead of opening a thin crack down the front of a shirt.
+function weldNormals(g) {
+  const P = g.attributes.position, N = g.attributes.normal, groups = new Map();
+  for (let i = 0; i < P.count; i++) {
+    const key = `${Math.round(P.getX(i) * 1e5)},${Math.round(P.getY(i) * 1e5)},${Math.round(P.getZ(i) * 1e5)}`;
+    const ids = groups.get(key);
+    if (ids) ids.push(i); else groups.set(key, [i]);
+  }
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    let x = 0, y = 0, z = 0;
+    for (const i of ids) { x += N.getX(i); y += N.getY(i); z += N.getZ(i); }
+    const l = Math.hypot(x, y, z) || 1;
+    for (const i of ids) N.setXYZ(i, x / l, y / l, z / l);
+  }
+}
+
 class PartSet {
   constructor(seed) { this.seed = seed; this.skin = []; this.cloth = []; this.misc = []; }
   // hem: [y, length] ragged bottom edge of hanging strips (noise around the garment, so no seam);
   // rips: [{ a, y, w, h }] jagged holes at angle a (radians around axis) and height y;
   // axis: [x, z] the garment's centre line, for limbs that sit off the body's centre
-  add(kind, geo, bone, { at = [0, 0, 0], rot = [0, 0, 0], color = '#ffffff', amp = 0.004, freq = 24, wrinkle = 0, tear = 0, tearBottom = null, tearTop = null, hem = null, rips = null, axis = [0, 0], shape = null, weights = null } = {}) {
+  // folds: { n, amp, top, bottom } vertical folds round the axis, from nothing at `top` to full
+  // depth at `bottom`, so loose cloth hangs in irregular pleats instead of a smooth tube
+  add(kind, geo, bone, { at = [0, 0, 0], rot = [0, 0, 0], color = '#ffffff', amp = 0.004, freq = 24, wrinkle = 0, folds = null, tear = 0, tearBottom = null, tearTop = null, hem = null, rips = null, axis = [0, 0], shape = null, weights = null } = {}) {
     const g = geo.clone();
     g.rotateX(rot[0]); g.rotateY(rot[1]); g.rotateZ(rot[2]);
     g.translate(at[0], at[1], at[2]);
     const pos = g.attributes.position;
     g.computeVertexNormals();
+    weldNormals(g);
     const nor = g.attributes.normal;
     for (let i = 0; i < pos.count; i++) {
       _v.fromBufferAttribute(pos, i);
@@ -116,10 +138,16 @@ class PartSet {
       let d = (n3(_v.x * freq, _v.y * freq, _v.z * freq, this.seed) - 0.5) * 2 * amp
         + (n3(_v.x * freq * 3.1, _v.y * freq * 3.1, _v.z * freq * 3.1, this.seed + 3) - 0.5) * amp * 0.6;
       if (wrinkle) d += (n3(_v.x * 14, _v.y * 70, _v.z * 14, this.seed + 11) - 0.5) * wrinkle; // horizontal folds
+      if (folds) {
+        const ang = Math.atan2(_v.x - axis[0], _v.z - axis[1]);
+        const wob = n3(Math.cos(ang) * 1.6 + 5, Math.sin(ang) * 1.6 + 5, _v.y * 2.5, this.seed + 41) * 6;
+        d += Math.sin(ang * folds.n + wob) * folds.amp * sstep(folds.top, folds.bottom, _v.y);
+      }
       _v.addScaledVector(_n, d);
       pos.setXYZ(i, _v.x, _v.y, _v.z);
     }
     g.computeVertexNormals();
+    weldNormals(g);
     // stay indexed: each vertex is painted once and shared by its triangles (a fifth of the
     // vertices a triangle soup needs); tearing just leaves triangles out of the index
     const ng = g;
@@ -182,7 +210,8 @@ const band = (lowBone, highBone, y0, y1) => (v) => [lowBone, highBone, sstep(y0,
 
 const SHIRTS = ['#3b4a5e', '#5e2c27', '#4a5538', '#6b665a', '#2f2f33', '#776c5a', '#4f3a4e', '#7d705b', '#3c5560', '#857e6e'];
 const PANTS = ['#2b3a50', '#353537', '#564c39', '#29292a', '#454a52', '#5f5846'];
-const HAIR = ['#1d1812', '#3b2a1c', '#5d554b', '#2a2520', '#76695a'];
+// greys kept dark and dirty: pale clumps read as spikes against the skull under a porch lamp
+const HAIR = ['#1d1812', '#3b2a1c', '#4a443c', '#2a2520', '#575047'];
 const CARDIGANS = ['#6e5a48', '#7b6f5f', '#5b6a73', '#8a5f4c'];
 
 // ---------- the zombie ----------
@@ -282,8 +311,20 @@ function buildBody(type, seed) {
       const vein = 1 - Math.abs(n3(v.x * 26, v.y * 26, v.z * 26, ps.seed + 19) * 2 - 1);
       if (vein > 0.93 && Math.abs(v.x) > 0.06) c.lerp(_bl.set('#3a3d52'), (vein - 0.93) * 9);
     }
-    // filthy hands and feet, dirt worked into the knuckles and nails
-    if (v.y < 0.93 && v.y > 0.74 && Math.abs(v.x) > 0.15) c.multiplyScalar(0.62 + n * 0.22 - (v.y < 0.83 ? 0.12 : 0));
+    // filthy hands and feet, dirt worked into the knuckles and nails, and what they last ate
+    if (v.y < 0.93 && v.y > 0.74 && Math.abs(v.x) > 0.15) {
+      c.multiplyScalar(0.62 + n * 0.22 - (v.y < 0.83 ? 0.12 : 0));
+      const gore = n3(v.x * 18, v.y * 18, v.z * 18, ps.seed + 27);
+      if (gore > 0.55) c.lerp(_bl.set('#3a0b08'), Math.min(0.85, (gore - 0.55) * 3));
+    }
+    // legs (seen through torn trousers): road grime, scrapes and old bruising, never clean skin
+    if (v.y < 0.98 && v.y > 0.12 && Math.abs(v.x) < 0.17) {
+      c.multiplyScalar(0.58 + n * 0.22);
+      const scrape = n3(v.x * 70, v.y * 9, v.z * 70, ps.seed + 33);
+      if (scrape > 0.7) c.lerp(_bl.set('#4d120d'), Math.min(0.8, (scrape - 0.7) * 3.5));
+      const bruise = n3(v.x * 8, v.y * 8, v.z * 8, ps.seed + 35);
+      if (bruise > 0.68) c.lerp(_bl.set('#3a2c3c'), (bruise - 0.68) * 2);
+    }
     if (v.y < 0.15) c.multiplyScalar(0.5 + n * 0.2);
     // the bite that turned them
     if (biteAt) {
@@ -304,6 +345,13 @@ function buildBody(type, seed) {
     c.copy(base).multiplyScalar(0.8 + n * 0.24 + fine * 0.08);
     if (v.y > 1.36) c.lerp(_bl.copy(base).multiplyScalar(1.3), 0.22);        // sun-bleached shoulders
     c.lerp(_bl.set('#2a231b'), sstep(0.62, 0.04, v.y) * 0.6 * wear);         // mud and grime toward the ground
+    if (!isLive) {
+      // days of sweat and dirt: a dark collar, stained armpits, a filthy hem
+      const collar = sstep(1.42, 1.5, v.y) * sstep(0.12, 0.05, Math.abs(v.x));
+      const pit = sstep(0.06, 0.0, Math.abs(v.y - 1.3)) * sstep(0.12, 0.17, Math.abs(v.x));
+      const grime = (collar + pit) * (0.5 + n * 0.5) + sstep(0.98, 0.86, v.y) * 0.35 * (0.6 + n * 0.4) * (v.y > 0.8 ? 1 : 0);
+      if (grime > 0) c.lerp(_bl.set('#221b13'), Math.min(0.7, grime * wear));
+    }
     c.lerp(_bl.set('#2a231b'), sstep(0.3, 0.0, Math.abs(v.y - 0.5)) * 0.3 * wear * (v.z > 0 ? 1 : 0.3)); // knees
     if (bib && v.z > 0.02) {
       // dried blood run down the front from the mouth: a bib, streaked, not blotches
@@ -332,11 +380,15 @@ function buildBody(type, seed) {
   const torsoW = (v) => v.y < 1.03 ? ['hips', 'spine', sstep(0.96, 1.03, v.y)] : ['spine', 'chest', sstep(1.16, 1.26, v.y)];
   ps.add('skin', lathe(torsoP, { segs: 26 }), 'spine', { color: skinCol, amp: 0.004, shape: torsoShape, weights: torsoW });
   // shirt: drapes from the chest (loose over the waist), flares at a ragged hem of hanging strips
-  const drape = (rr, y) => rr <= 0 ? 0 : y < 1.3 ? Math.max(rr + 0.016, 0.17) + Math.max(0, 1.03 - y) * 0.35 : rr + 0.015;
+  // the dead's shirts hang loose and untucked, stretched out of shape: wider below the chest and
+  // longer, pleated into vertical folds, torn off in strips at the hem
+  const loose = isLive ? 0.35 : 0.38 + wear * 0.14;
+  const drape = (rr, y) => rr <= 0 ? 0 : y < 1.3 ? Math.max(rr + 0.016, 0.17) + Math.max(0, 1.03 - y) * loose + sstep(1.3, 1.1, y) * 0.012 * loose : rr + 0.015;
   const shirtP = torsoP.filter(([, y]) => y > 0.95).map(([rr, y]) => [drape(rr, y), y]);
-  ps.add('cloth', lathe([[drape(0.16, 0.9), 0.9], ...shirtP], { segs: 30 }), 'spine', { color: clothCol(shirt, { bib: true, soak: true }), amp: 0.006, wrinkle: 0.011, shape: torsoShape, weights: torsoW, hem: [0.9, 0.16 * wear], rips, tearTop: isLive ? null : [1.505, 0.02] });
-  // pants top
-  ps.add('cloth', lathe([[0.075, 0.84], [0.17, 0.92], [0.18, 0.99], [0.165, 1.05], [0.15, 1.07]], { segs: 26 }), 'hips', { color: clothCol(pants), amp: 0.004, wrinkle: 0.005, shape: torsoShape, weights: torsoW });
+  const hemY = isLive ? 0.9 : 0.86;
+  ps.add('cloth', lathe([[drape(0.16, hemY), hemY], [drape(0.16, 0.92), 0.92], ...shirtP], { segs: 36 }), 'spine', { color: clothCol(shirt, { bib: true, soak: true }), amp: 0.006, wrinkle: 0.011, folds: isLive ? null : { n: 7, amp: 0.01 + wear * 0.006, top: 1.3, bottom: 0.92 }, shape: torsoShape, weights: torsoW, hem: [hemY, (isLive ? 0.16 : 0.2) * wear], rips, tearTop: isLive ? null : [1.505, 0.02] });
+  // pants top, closed underneath so nothing shows between the legs
+  ps.add('cloth', lathe([[0, 0.8], [0.05, 0.805], [0.11, 0.84], [0.165, 0.9], [0.18, 0.99], [0.165, 1.05], [0.15, 1.07]], { segs: 26 }), 'hips', { color: clothCol(pants), amp: 0.004, wrinkle: 0.005, shape: torsoShape, weights: torsoW });
   if (isRiot) {
     const vestP = [[0.17, 1.06], [0.15, 1.12], [0.17, 1.24], [0.19, 1.32], [0.19, 1.4], [0.15, 1.46], [0.11, 1.48]];
     ps.add('misc', lathe(vestP, { segs: 24 }), 'chest', { color: dark('#1b1d20'), amp: 0.002, shape: torsoShape, weights: torsoW });
@@ -352,18 +404,18 @@ function buildBody(type, seed) {
     // eye sockets
     for (const sx of [1, -1]) {
       const d = Math.hypot(x - sx * 0.033, (y - 0.013) * 1.2);
-      if (z > 0.04 && d < 0.026) dz -= Math.pow(1 - d / 0.026, 1.5) * (isLive ? 0.005 : 0.017);
+      if (z > 0.04 && d < 0.028) dz -= Math.pow(1 - d / 0.028, 1.5) * (isLive ? 0.005 : 0.023);
     }
     // brow ridge
-    if (z > 0.05 && y > 0.026 && y < 0.045) dz += 0.006 * (1 - Math.abs(y - 0.035) / 0.01);
+    if (z > 0.05 && y > 0.026 && y < 0.045) dz += (isLive ? 0.006 : 0.009) * (1 - Math.abs(y - 0.035) / 0.01);
     // nose
-    if (z > 0.06 && Math.abs(x) < 0.013 && y > -0.03 && y < 0.018) dz += (1 - Math.abs(x) / 0.013) * (0.016 * sstep(0.018, -0.022, y));
+    if (z > 0.06 && Math.abs(x) < 0.015 && y > -0.03 && y < 0.018) dz += (1 - Math.abs(x) / 0.015) * ((isLive ? 0.016 : 0.023) * sstep(0.018, -0.022, y));
     // cheekbones and gaunt hollows
     for (const sx of [1, -1]) {
       const dc = Math.hypot(x - sx * 0.052, y + 0.004);
       if (dc < 0.02 && z > 0.02) { dx += sx * 0.004; dz += 0.004; }
       const dh = Math.hypot(x - sx * 0.046, y + 0.035);
-      if (!isLive && dh < 0.025 && z > 0.0) { dx -= sx * (1 - dh / 0.025) * 0.012; }
+      if (!isLive && dh < 0.028 && z > 0.0) { dx -= sx * (1 - dh / 0.028) * 0.018; dz -= (1 - dh / 0.028) * 0.006; }
     }
     // mouth pulled open
     if (z > 0.05 && Math.abs(x) < 0.028 && y > -0.058 && y < -0.036) dz -= (isLive ? 0.0035 : 0.01) * (1 - Math.abs(x) / 0.028);
@@ -377,7 +429,7 @@ function buildBody(type, seed) {
     const j = z > -0.03 ? sstep(-0.04, -0.06, y) : 0;
     return ['head', 'jaw', j];
   };
-  ps.add('skin', ellipsoid(0.092, 0.117, 0.104, isLive ? 72 : 44, isLive ? 56 : 34), 'head', { at: [HC.x, HC.y, HC.z], color: skinCol, amp: isLive ? 0.0012 : 0.003, freq: 34, shape: headShape, weights: headW });
+  ps.add('skin', ellipsoid(0.092, 0.117, 0.104, isLive ? 72 : 56, isLive ? 56 : 42), 'head', { at: [HC.x, HC.y, HC.z], color: skinCol, amp: isLive ? 0.0012 : 0.003, freq: 34, shape: headShape, weights: headW });
   for (const sx of [1, -1]) {
     const e = eye(sx);
     if (isLive) {
@@ -390,7 +442,12 @@ function buildBody(type, seed) {
       continue;
     }
     ps.add('misc', ellipsoid(0.017, 0.012, 0.01, 12, 8), 'head', { at: [e.x, e.y, e.z - 0.008], color: '#120a08', amp: 0 });
-    ps.add('misc', ellipsoid(0.0098, 0.0098, 0.0098, 10, 8), 'head', { at: [e.x, e.y, e.z - 0.002], color: '#bdb69a', amp: 0 });
+    // clouded, milky eyes that catch the light: a pale ball, a washed-out grey iris, bloodshot rims
+    ps.add('misc', ellipsoid(0.0108, 0.0104, 0.0098, 14, 10), 'head', { at: [e.x, e.y, e.z - 0.0015], color: (v, c) => {
+      const rim = Math.hypot(v.x - e.x, v.y - e.y) / 0.0108;
+      c.set('#c6c0ac').lerp(_bl.set('#8a3a30'), sstep(0.7, 1.0, rim) * 0.55);
+    }, amp: 0 });
+    ps.add('misc', ellipsoid(0.0056, 0.0056, 0.0012, 12, 6), 'head', { at: [e.x + sx * 0.0008, e.y - 0.0006, e.z + 0.0078], color: '#9a978c', amp: 0 });
     ps.add('skin', ellipsoid(0.011, 0.024, 0.017, 10, 8), 'head', { at: [sx * 0.091, 1.665, 0.002], color: skinCol, amp: 0.002 });
   }
   if (isLive) {
@@ -411,24 +468,24 @@ function buildBody(type, seed) {
       const cap = new THREE.SphereGeometry(1, 44, 22, 0, Math.PI * 2, 0, Math.PI * 0.56).rotateX(-0.65).scale(0.099, 0.125, 0.111);
       ps.add('misc', cap, 'head', { at: [HC.x, HC.y + 0.002, HC.z - 0.003], color: dark(hair), amp: 0.0035, freq: 110, wrinkle: 0.004 });
     } else if (!bald) ps.add('misc', new THREE.SphereGeometry(0.099, 30, 16, 0, Math.PI * 2, 0, Math.PI * 0.52), 'head', { at: [0, 1.672, -0.004], rot: [-0.3, 0, 0], color: dark(hair), amp: 0.004, tear: 0.22 });
-    // matted clumps hanging off the scalp: longer at the back, a few lank strands over the brow
+    // lank, matted hair hanging from the sides and back of the scalp: rooted at or just above the
+    // ear line and falling with gravity, so it never stands off the skull like a crown of wires
     const up = new THREE.Vector3(0, -1, 0), q = new THREE.Quaternion();
-    const nStr = isLive ? 0 : bald ? 4 + Math.floor(r() * 4) : 16 + Math.floor(r() * 14);
+    const nStr = isLive ? 0 : bald ? 3 + Math.floor(r() * 3) : 22 + Math.floor(r() * 14);
     for (let i = 0; i < nStr; i++) {
-      const th = 0.35 + r() * 1.15, ph = r() * Math.PI * 2;
-      const front = Math.cos(ph) > 0.5;
-      if (front && th > 0.75) continue;                      // keep the face clear
+      const ph = r() * Math.PI * 2;
+      if (Math.cos(ph) > 0.35) continue;                    // keep the face clear
+      const th = 1.05 + r() * 0.5;
       const sx = Math.sin(th) * Math.sin(ph), sz = Math.sin(th) * Math.cos(ph);
-      const at = [HC.x + sx * 0.094, HC.y + Math.cos(th) * 0.112 + 0.004, HC.z + sz * 0.098 - 0.006];
-      const len = (front ? 0.045 : 0.06) + r() * (front ? 0.04 : 0.09) * (Math.cos(ph) < -0.3 ? 1.3 : 1);
-      const rad = 0.006 + r() * 0.006;
-      // lie along the skull (down its surface) with a little droop: clumps follow the head at any
-      // tilt instead of standing off it like wires when they lean forward
-      const tan = new THREE.Vector3(Math.cos(th) * Math.sin(ph), -Math.sin(th), Math.cos(th) * Math.cos(ph));
-      const dir = tan.multiplyScalar(0.8).add(new THREE.Vector3(sx * 0.12 + (r() - 0.5) * 0.2, -0.35, sz * 0.08 + (r() - 0.5) * 0.2)).normalize();
-      const g = new THREE.CylinderGeometry(rad, rad * 0.25, len, 5, 3).translate(0, -len / 2, 0);
+      const at = [HC.x + sx * 0.097, HC.y + Math.cos(th) * 0.115, HC.z + sz * 0.1 - 0.006];
+      const out = new THREE.Vector3(Math.sin(ph), 0, Math.cos(ph));
+      const dir = new THREE.Vector3(0, -1, 0).addScaledVector(out, 0.12 + Math.max(0, Math.PI / 2 - th) * 0.9 + r() * 0.08).normalize();
+      const back = Math.cos(ph) < -0.3;
+      const len = (back ? 0.07 : 0.05) + r() * (back ? 0.09 : 0.05);
+      const rad = 0.004 + r() * 0.004;
+      const g = new THREE.CylinderGeometry(rad, rad * 0.3, len, 5, 3).translate(0, -len / 2, 0);
       g.applyQuaternion(q.setFromUnitVectors(up, dir));
-      ps.add('misc', g, 'head', { at, color: dark(hair), amp: 0.0025, freq: 70 });
+      ps.add('misc', g, 'head', { at, color: dark(hair), amp: 0.002, freq: 70 });
     }
   }
 
@@ -440,20 +497,32 @@ function buildBody(type, seed) {
     const L = s > 0 ? 'L' : 'R';
     const ax = s * 0.205 * k;
     const limb = (v) => { v.x = ax + (v.x) * thin; v.z *= thin * 0.92; };
-    ps.add('skin', lathe(upperP, { segs: 16 }), 'arm' + L, { color: skinCol, amp: 0.003, shape: limb, weights: band('fore' + L, 'arm' + L, 1.13, 1.19) });
+    ps.add('skin', lathe(upperP, { segs: 20 }), 'arm' + L, { color: skinCol, amp: 0.003, shape: limb, weights: band('fore' + L, 'arm' + L, 1.13, 1.19) });
     const sleeveP = upperP.map(([rr, y]) => [rr > 0 ? rr + 0.01 : 0, y]);
-    ps.add('cloth', lathe(sleeveP, { segs: 16 }), 'arm' + L, { color: clothCol(shirt), amp: 0.004, wrinkle: 0.007, shape: limb, weights: band('fore' + L, 'arm' + L, 1.13, 1.19), axis: [ax, 0], hem: longSleeve ? [1.11, 0.02] : [1.26, 0.09 * wear] });
-    ps.add('skin', lathe(foreP, { segs: 14 }), 'fore' + L, { at: [0, 0, 0.004], color: skinCol, amp: 0.003, shape: limb, weights: band('hand' + L, 'fore' + L, 0.88, 0.91) });
+    ps.add('cloth', lathe(sleeveP, { segs: 20 }), 'arm' + L, { color: clothCol(shirt), amp: 0.004, wrinkle: 0.007, shape: limb, weights: band('fore' + L, 'arm' + L, 1.13, 1.19), axis: [ax, 0], hem: longSleeve ? [1.11, 0.02] : [1.26, 0.09 * wear] });
+    ps.add('skin', lathe(foreP, { segs: 18 }), 'fore' + L, { at: [0, 0, 0.004], color: skinCol, amp: 0.003, shape: limb, weights: band('hand' + L, 'fore' + L, 0.88, 0.91) });
     if (longSleeve) ps.add('cloth', lathe(foreP.map(([rr, y]) => [rr > 0 ? Math.max(rr + 0.01, 0.038) + Math.max(0, 1.0 - y) * 0.12 : 0, y]).filter(([, y]) => y > 0.93), { segs: 14 }), 'fore' + L, { at: [0, 0, 0.004], color: clothCol(shirt), amp: 0.004, wrinkle: 0.007, shape: limb, axis: [ax, 0.004], hem: [0.93, 0.11 * wear] });
-    // hand: palm, knuckles and curled clawed fingers
+    // hand: a flat, broad palm (thin across, wide front to back, as it hangs palm-in) and four
+    // two-jointed fingers that curl in toward the palm; the dead's are hooked into claws
     const hx = ax;
-    ps.add('skin', ellipsoid(0.027, 0.045, 0.014, 12, 10), 'hand' + L, { at: [hx, 0.862, 0.012], color: skinCol, amp: 0.0015 });
+    ps.add('skin', ellipsoid(0.017, 0.047, 0.037, 14, 12), 'hand' + L, { at: [hx, 0.858, 0.012], color: skinCol, amp: 0.0015 });
+    const down = new THREE.Vector3(0, -1, 0), fq = new THREE.Quaternion(), fd = new THREE.Vector3();
+    const finger = (start, bend, len, rad, tint) => {
+      fd.set(-s * Math.sin(bend), -Math.cos(bend), 0);
+      const g = capsule(rad, len, 6).applyQuaternion(fq.setFromUnitVectors(down, fd));
+      ps.add('skin', g, 'hand' + L, { at: [start.x + fd.x * len * 0.5, start.y + fd.y * len * 0.5, start.z], color: (v, c) => { skinCol(v, c); c.multiplyScalar(tint); }, amp: 0.0006 });
+      return start.clone().addScaledVector(fd, len);
+    };
     for (let f = 0; f < 4; f++) {
-      const fz = 0.03 - f * 0.012;
-      const len = [0.042, 0.048, 0.046, 0.038][f];
-      ps.add('skin', capsule(0.0072, len), 'hand' + L, { at: [hx + s * 0.003, 0.81 - (0.048 - len) * 0.5, fz], rot: [isLive ? 0.18 + f * 0.05 : 0.55 + f * 0.08, 0, 0], color: (v, c) => { skinCol(v, c); c.multiplyScalar(isLive ? 0.96 : 0.72); }, amp: 0.0008 });
+      const knuckle = new THREE.Vector3(hx - s * 0.002, 0.814 + Math.abs(f - 1.5) * 0.004, 0.039 - f * 0.018);
+      const len = [0.044, 0.05, 0.047, 0.037][f];
+      const b1 = isLive ? 0.12 + f * 0.03 : 0.3 + f * 0.06 + r() * 0.15;
+      const tip = finger(knuckle, b1, len * 0.55, 0.0086 - f * 0.0004, isLive ? 0.97 : 0.78);
+      finger(tip, b1 + (isLive ? 0.25 : 0.75 + r() * 0.3), len * 0.45, 0.0078 - f * 0.0004, isLive ? 0.95 : 0.6);
     }
-    ps.add('skin', capsule(0.0078, 0.032), 'hand' + L, { at: [hx - s * 0.012, 0.85, 0.034], rot: [0.7, 0, s * 0.45], color: skinCol, amp: 0.0008 });
+    // thumb: off the front edge of the palm, folded across it
+    const thumb = finger(new THREE.Vector3(hx - s * 0.006, 0.85, 0.046), 0.55, 0.026, 0.0095, isLive ? 0.97 : 0.8);
+    finger(thumb, 0.95, 0.022, 0.0085, isLive ? 0.95 : 0.65);
   }
 
   // --- legs ---
@@ -469,11 +538,11 @@ function buildBody(type, seed) {
       ps.add('skin', ellipsoid(0.068, 0.045, 0.066, 14, 10), 'thigh' + L, { at: [lx, 0.76, 0], color: (v, c) => c.set('#521310'), amp: 0.012 });
       continue;
     }
-    ps.add('skin', lathe(thighP, { segs: 18 }), 'thigh' + L, { color: skinCol, amp: 0.003, shape: limb, weights: band('shin' + L, 'thigh' + L, 0.47, 0.55) });
-    ps.add('cloth', lathe(thighP.map(([rr, y]) => [rr > 0 ? rr + 0.019 : 0, y]), { segs: 18 }), 'thigh' + L, { color: clothCol(pants), amp: 0.005, wrinkle: 0.009, shape: limb, weights: band('shin' + L, 'thigh' + L, 0.47, 0.55), axis: [lx, 0], rips: r() < 0.3 * wear ? [{ a: (r() - 0.5) * 2, y: 0.62 + r() * 0.2, w: 0.5, h: 0.04 }] : null });
-    ps.add('skin', lathe(shinP, { segs: 16 }), 'shin' + L, { color: skinCol, amp: 0.003, shape: limb, weights: band('foot' + L, 'shin' + L, 0.07, 0.11) });
+    ps.add('skin', lathe(thighP, { segs: 22 }), 'thigh' + L, { color: skinCol, amp: 0.003, shape: limb, weights: band('shin' + L, 'thigh' + L, 0.47, 0.55) });
+    ps.add('cloth', lathe(thighP.map(([rr, y]) => [rr > 0 ? rr + 0.019 : 0, y]), { segs: 22 }), 'thigh' + L, { color: clothCol(pants), amp: 0.005, wrinkle: 0.009, shape: limb, weights: band('shin' + L, 'thigh' + L, 0.47, 0.55), axis: [lx, 0], rips: r() < 0.3 * wear ? [{ a: (r() - 0.5) * 2, y: 0.62 + r() * 0.2, w: 0.5, h: 0.04 }] : null });
+    ps.add('skin', lathe(shinP, { segs: 20 }), 'shin' + L, { color: skinCol, amp: 0.003, shape: limb, weights: band('foot' + L, 'shin' + L, 0.07, 0.11) });
     const legP = shinP.slice(1).map(([rr, y]) => [rr > 0 ? Math.max(rr + 0.017, 0.058) + Math.max(0, 0.2 - y) * 0.06 : 0, y]);
-    ps.add('cloth', lathe([[legP[0][0] + 0.004, 0.045], ...legP], { segs: 18 }), 'shin' + L, { color: clothCol(pants), amp: 0.006, wrinkle: 0.012, shape: limb, axis: [lx, 0], hem: [0.045, (0.05 + r() * 0.1) * wear], rips: r() < 0.35 * wear ? [{ a: Math.PI + (r() - 0.5) * 2, y: 0.25 + r() * 0.15, w: 0.45, h: 0.05 }] : null });
+    ps.add('cloth', lathe([[legP[0][0] + 0.004, 0.045], ...legP], { segs: 22 }), 'shin' + L, { color: clothCol(pants), amp: 0.006, wrinkle: 0.012, shape: limb, axis: [lx, 0], hem: [0.045, (0.05 + r() * 0.1) * wear], rips: r() < 0.35 * wear ? [{ a: Math.PI + (r() - 0.5) * 2, y: 0.25 + r() * 0.15, w: 0.45, h: 0.05 }] : null });
     if (isRiot) ps.add('misc', ellipsoid(0.07, 0.11, 0.05, 14, 10), 'shin' + L, { at: [lx, 0.4, 0.05], color: dark('#1b1d1f'), amp: 0 });
     const shoe = isRiot ? '#111214' : ['#2a2622', '#3b3530', '#4a443e', '#1c1c1c', '#5a4e42', '#6b6a66'][Math.floor(r() * 6)];
     if (!isLive && !isRiot && !isRun && r() < 0.16) {
