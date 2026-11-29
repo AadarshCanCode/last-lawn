@@ -6,7 +6,7 @@ The dead come off the highway at dusk. The houses on Alder Street have nothing b
 
 - **Cinematic opening:** the horde arrives along the highway and off-ramp, filmed with movie-style shots, a letterbox and depth of field.
 - **Three game cameras:** an overhead tactical view, a low street-level view and a corner view (keys `1`, `2`, `3`).
-- **Five evenings,** each with its own budget. Stars depend on how little you spend.
+- **Five evenings,** each with its own budget. Stars depend on how little you spend. Winning one shows what the next evening brings (a new plant and a new kind of zombie) and leads straight into it.
 - **Five plants, no income:** every dollar comes from the evening's budget.
 
 | Plant | Cost | Role |
@@ -36,6 +36,8 @@ Then open http://localhost:5178. Three.js loads from the jsDelivr CDN, so you ne
 | `Q` `W` `E` `R` `T` | Pick a plant card |
 | Left click | Plant it on a lawn tile |
 | `Enter` | Send the next wave |
+| `F` | Switch between 1× and 1.5× speed |
+| `Enter` (result screen) | Next evening after a win, try again after a loss |
 | `Space` or `Esc` | Pause |
 | `1` `2` `3` | Switch camera |
 | `Space`, `Enter` or `Esc` | Skip a cutscene |

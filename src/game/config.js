@@ -39,11 +39,16 @@ export const PLANTS = {
 };
 
 export const ZOMBIES = {
-  walker:  { name: 'Walker',  hp: 130, armor: 0,   speed: 0.5,  dps: 22 },
-  crawler: { name: 'Crawler', hp: 70,  armor: 0,   speed: 0.32, dps: 12, low: true },
-  runner:  { name: 'Runner',  hp: 95,  armor: 0,   speed: 1.25, dps: 18 },
-  riot:    { name: 'Riot',    hp: 140, armor: 170, speed: 0.42, dps: 26 },
-  bloater: { name: 'Bloater', hp: 420, armor: 0,   speed: 0.3,  dps: 30, burstDamage: 220, burstRadius: 1.3 },
+  walker:  { name: 'Walker',  plural: 'Walkers',  hp: 130, armor: 0,   speed: 0.5,  dps: 22,
+    desc: 'Slow, steady and never alone.' },
+  crawler: { name: 'Crawler', plural: 'Crawlers', hp: 70,  armor: 0,   speed: 0.32, dps: 12, low: true,
+    desc: 'They drag themselves through the grass, too low for a bramble to catch.' },
+  runner:  { name: 'Runner',  plural: 'Runners',  hp: 95,  armor: 0,   speed: 1.25, dps: 18,
+    desc: 'Fresh ones. They still remember how to run, and reach a porch twice as fast.' },
+  riot:    { name: 'Riot',    plural: 'Riot-gear dead',    hp: 140, armor: 170, speed: 0.42, dps: 26,
+    desc: 'Still in their riot gear. Burrs and thorns break on the armour before they reach flesh.' },
+  bloater: { name: 'Bloater', plural: 'Bloaters', hp: 420, armor: 0,   speed: 0.3,  dps: 30, burstDamage: 220, burstRadius: 1.3,
+    desc: 'Swollen and slow. When one bursts, the plants beside it go with it.' },
 };
 
 // group: a run of one zombie type. cols limits which lawns it walks to (all of them by default)

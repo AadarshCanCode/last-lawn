@@ -58,10 +58,11 @@ export function createHud(h) {
     <div class="actions">
       <button class="go hit" data-a="go">Call the first wave</button>
       <div class="small-actions">
+        <button class="pill hit speed" data-a="speed" title="Play at 1.5× speed (F)"><kbd>F</kbd>Speed <b data-sp>1×</b></button>
         <button class="pill hit" data-a="pause">Pause</button>
       </div>
     </div>
-    <div class="hint">Drag a plant onto a lawn tile, or pick one and click.<br><kbd>S</kbd> shovel digs one up for a refund<br><kbd>Right-click</kbd> or <kbd>Esc</kbd> cancels · <kbd>Enter</kbd> calls the wave</div>
+    <div class="hint">Drag a plant onto a lawn tile, or pick one and click.<br><kbd>S</kbd> shovel digs one up for a refund<br><kbd>Right-click</kbd> or <kbd>Esc</kbd> cancels · <kbd>Enter</kbd> calls the wave<br><kbd>F</kbd> switches between 1× and 1.5× speed</div>
     <div class="toast"><div class="big"></div><div class="sub"></div></div>
   </section>
 
@@ -74,6 +75,7 @@ export function createHud(h) {
       <button class="primary hit" data-a="resume">Resume</button>
       <button class="hit" data-a="restart">Restart evening</button>
       <button class="hit" data-a="quit">Choose evening</button>
+      <button class="hit" data-a="speed">Speed: <b data-sp>1×</b></button>
       <button class="hit" data-a="quality">Quality: <b data-q>High</b></button>
       <button class="hit" data-a="sound">Sound: <b data-s>On</b></button>
     </div>
@@ -85,6 +87,7 @@ export function createHud(h) {
     <div class="stars rs"></div>
     <div class="line rl1"></div>
     <div class="line rl2"></div>
+    <div class="unlock"></div>
     <div class="row menu" style="flex-direction:row;align-items:center"></div>
   </section>
 
@@ -231,22 +234,34 @@ export function createHud(h) {
     b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash');
   }
 
-  function result({ won, stars, spent, total, par, house, hasNext }) {
+  function result({ won, stars, spent, total, par, house, hasNext, next = null }) {
     spent = Math.round(spent);
     $('.rk').textContent = won ? 'The street is quiet' : 'The door gave way';
     $('.rt').textContent = won ? 'Alder Street holds' : `${HOUSES[house] ?? 'A house'} has fallen`;
     $('.rs').innerHTML = won ? starStr(stars) : '';
     $('.rl1').textContent = won ? `Spent $${spent} of the $${total} the evening paid` : 'Every door has to hold until the last wave is down.';
     $('.rl2').textContent = won ? (stars < 3 ? (par ? `Spend $${par.three} or less for three stars${stars < 2 ? `, $${par.two} for two` : ''}.` : 'Spend less to earn more stars.') : 'Not a dollar wasted.') : 'Put a burrpod in every column they walk, and a hedge where the whips can reach.';
+    // the genre's end-of-level reward: the next evening's new defender, and what it is up against
+    $('.unlock').innerHTML = next ? `
+      <div class="un-head">Evening ${next.index + 1} · ${next.name}</div>
+      <div class="un-row">
+        ${next.plants.map(p => `<div class="un-item plant"><img src="${p.icon || ''}" alt="" draggable="false"><div><small>New defender</small><b>${p.name}</b><span>${p.desc}</span></div></div>`).join('')}
+        ${next.zombies.map(z => `<div class="un-item threat"><div><small>New among the dead</small><b>${z.name}</b><span>${z.desc}</span></div></div>`).join('')}
+      </div>` : '';
     const row = $('.result .row');
     row.innerHTML = won
-      ? `${hasNext ? '<button class="primary hit" data-a="next">Next evening</button>' : ''}<button class="hit" data-a="retry">Replay</button><button class="hit" data-a="quit">Evenings</button>`
-      : `<button class="primary hit" data-a="retry">Try again</button><button class="hit" data-a="quit">Evenings</button>`;
+      ? `${hasNext ? '<button class="primary hit" data-a="next">Next evening <kbd>Enter</kbd></button>' : ''}<button class="${hasNext ? '' : 'primary '}hit" data-a="retry">Replay</button><button class="hit" data-a="quit">Evenings</button>`
+      : `<button class="primary hit" data-a="retry">Try again <kbd>Enter</kbd></button><button class="hit" data-a="quit">Evenings</button>`;
   }
+  const resultPrimary = () => $('.result .row .primary')?.click();
 
   function setCam(n) { $$('.cam').forEach(b => b.classList.toggle('on', +b.dataset.cam === n)); }
   function setQuality(q) { $$('[data-q]').forEach(b => { b.textContent = q === 'high' ? 'High' : 'Low'; }); }
   function setSound(on) { $$('[data-s]').forEach(b => { b.textContent = on ? 'On' : 'Off'; }); }
+  function setSpeed(s) {
+    $$('[data-sp]').forEach(b => { b.textContent = `${s}×`; });
+    $('.pill.speed').classList.toggle('on', s > 1);
+  }
 
   let capTimer = null;
   function caption(text, ms = 3500) {
@@ -260,5 +275,5 @@ export function createHud(h) {
   function titlecard(on) { $('.titlecard').classList.toggle('on', on); }
   function skipVisible(on) { $('.skip').style.display = on ? '' : 'none'; }
 
-  return { show, setProgress, setLevel, update, tags, toast, flashBudget, result, setCam, setQuality, setSound, caption, titlecard, skipVisible, CARD_KEYS };
+  return { show, setProgress, setLevel, update, tags, toast, flashBudget, result, resultPrimary, setCam, setQuality, setSound, setSpeed, caption, titlecard, skipVisible, CARD_KEYS };
 }

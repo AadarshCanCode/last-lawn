@@ -11,7 +11,9 @@ import { createGhost, createPlant, renderPlantIcon } from './actors/plantModels.
 import { createHud } from './ui/hud.js';
 import { createCinematics } from './camera/cinematic.js';
 import { createSim, stars as starsOf, totalFunds } from './game/sim.js';
-import { LEVELS, PLANTS, BREATHER } from './game/config.js';
+import { LEVELS, PLANTS, ZOMBIES, BREATHER } from './game/config.js';
+import { normalizeSpeed, toggleSpeed } from './game/speed.js';
+import { whatsNext } from './game/progression.js';
 import { TILE, ROWS, LOT_W, lotStart, worldToTile, tileCenter } from './game/layout.js';
 import { loadProgress, saveResult, markIntroSeen } from './game/save.js';
 
@@ -22,7 +24,7 @@ const ltext = loading.querySelector('.load-text');
 const progress = (p, msg) => { bar.style.width = `${Math.round(p * 100)}%`; if (msg) { ltext.textContent = msg + '…'; performance.mark('load:' + msg); } };
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
 const PREF = 'lastlawn.prefs.v1';
-const prefs = (() => { try { return { quality: 'high', sound: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return { quality: 'high', sound: true }; } })();
+const prefs = (() => { try { return { quality: 'high', sound: true, speed: 1, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return { quality: 'high', sound: true, speed: 1 }; } })();
 const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(prefs)); } catch {} };
 
 async function boot() {
@@ -52,7 +54,8 @@ async function boot() {
   // ---- game state ----
   const G = {
     mode: 'title', sim: null, levelIndex: 0, selected: null, paused: false,
-    speed: +params.get('speed') || 1, endTimer: 0, ended: null, t: 0, fade: 1,
+    // ?speed= stays a free debug override; otherwise the player's saved 1x / 1.5x choice
+    speed: +params.get('speed') || normalizeSpeed(prefs.speed), endTimer: 0, ended: null, t: 0, fade: 1,
   };
 
   const hud = createHud({
@@ -72,6 +75,7 @@ async function boot() {
     grab(t, x, y) { grab(t, x, y); },
     go() { goWave(); },
     pause() { setPaused(true); },
+    speed() { click(); setSpeed(toggleSpeed(G.speed)); },
     resume() { setPaused(false); },
     restart() { click(); startLevel(G.levelIndex); },
     quit() { click(); openLevels(); },
@@ -81,6 +85,14 @@ async function boot() {
   });
   hud.setQuality(prefs.quality);
   hud.setSound(prefs.sound);
+  hud.setSpeed(G.speed);
+
+  // 1.5x scales the whole night (spawns, walking, plants, timers); cameras and cinematics stay real-time
+  function setSpeed(s) {
+    G.speed = s;
+    prefs.speed = s; savePrefs();
+    hud.setSpeed(s);
+  }
 
   const cine = createCinematics({ R, world, particles, audio, hud, cameras, actors });
 
@@ -368,7 +380,14 @@ async function boot() {
     const won = G.ended.won;
     const stars = starsOf(s);
     if (won) saveResult(G.levelIndex, stars);
-    hud.result({ won, stars, spent: s.spent, total: totalFunds(s.level), par: s.level.par, house: G.ended.house, hasNext: G.levelIndex < LEVELS.length - 1 });
+    // a win reveals what the next evening brings, and leads straight into it
+    const n = won ? whatsNext(G.levelIndex) : null;
+    const next = n && {
+      ...n,
+      plants: n.plants.map(t => ({ name: PLANTS[t].name, desc: PLANTS[t].desc, icon: icons[t] })),
+      zombies: n.zombies.map(t => ({ name: ZOMBIES[t].plural, desc: ZOMBIES[t].desc })),
+    };
+    hud.result({ won, stars, spent: s.spent, total: totalFunds(s.level), par: s.level.par, house: G.ended.house, hasNext: G.levelIndex < LEVELS.length - 1, next });
     hud.show('result');
     G.mode = 'result';
   }
@@ -397,7 +416,10 @@ async function boot() {
     if (G.mode === 'cine') { if (k === ' ' || k === 'Escape' || k === 'Enter') { e.preventDefault(); cine.skip(); } return; }
     if (G.mode === 'play' || G.mode === 'ending') {
       if (k === '1' || k === '2' || k === '3') return setCam(+k);
+      if (k === 'f' || k === 'F') { click(); return setSpeed(toggleSpeed(G.speed)); }
     }
+    // on the result screen Enter takes the highlighted way on: next evening after a win, try again after a loss
+    if (G.mode === 'result') { if (k === 'Enter') { e.preventDefault(); hud.resultPrimary(); } return; }
     if (G.mode !== 'play') return;
     if (k === 's' || k === 'S') return selectCard('shovel');
     const ci = hud.CARD_KEYS.indexOf(k.toUpperCase());

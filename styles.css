@@ -150,6 +150,28 @@ body.placing #view { cursor: crosshair; }
 .result .row button { font-size: 20px; }
 .result .row .primary::before { display: none !important; }
 .result .row .primary { color: var(--amber); }
+.result .row kbd { font-family: var(--head); font-size: 11px; letter-spacing: 0.12em; color: var(--faint); border: 1px solid var(--line); padding: 1px 6px; margin-left: 8px; vertical-align: middle; }
+
+/* speed toggle: lit amber while fast-forwarding */
+.pill kbd { font-family: var(--head); font-size: 11px; color: var(--faint); border: 1px solid var(--line); padding: 0 5px; }
+.pill.speed b { color: var(--ink); font-weight: 600; }
+.pill.speed.on { color: var(--amber); border-color: rgba(230,162,74,0.65); background: rgba(230,162,74,0.12); }
+.pill.speed.on b, .pill.speed.on kbd { color: var(--amber); border-color: rgba(230,162,74,0.65); }
+
+/* win screen: what the next evening brings */
+.unlock:empty { display: none; }
+.unlock { margin: 26px auto 0; max-width: min(720px, calc(100vw - 32px)); }
+.un-head { font-family: var(--head); font-size: 13px; letter-spacing: 0.28em; text-transform: uppercase; color: var(--amber); margin-bottom: 12px; }
+.un-row { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+.un-item { display: flex; gap: 14px; align-items: center; text-align: left; background: var(--panel); border: 1px solid var(--line); padding: 12px 16px; flex: 1 1 300px; max-width: 350px; backdrop-filter: blur(8px); }
+.un-item.plant { border-color: rgba(147,173,110,0.45); }
+.un-item.threat { border-color: rgba(185,55,43,0.45); }
+.un-item img { width: 72px; height: 72px; object-fit: contain; flex: none; }
+.un-item small { display: block; font-size: 10.5px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--faint); }
+.un-item.plant small { color: var(--leaf); }
+.un-item.threat small { color: #d0685c; }
+.un-item b { display: block; font-family: var(--head); font-size: 20px; letter-spacing: 0.04em; text-transform: uppercase; margin: 2px 0 4px; font-weight: 400; }
+.un-item span { display: block; font-size: 12.5px; line-height: 1.5; color: var(--dim); }
 
 @media (max-width: 1050px) { .hint { display: none; } .card { width: 98px; } .card img { height: 80px; } }
 
